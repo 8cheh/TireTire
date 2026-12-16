@@ -1,1 +1,104 @@
-##Need a README###
+# TireTire · 帘线与橡胶的界面脱粘
+
+TireTire 模拟一根钢帘线从橡胶中沿轴向抽出的过程。改变温度、界面压力和相对湿度，可以比较抽出力、脱粘长度和沿帘线的界面滑移分布。
+
+**整段界面都脱粘了，为什么还要用力抽？** 下图中，抽出端位移达到 3 mm 时，三组算例的 80 mm 埋入段都已完全脱粘。界面压力为零时，抽出力降到零。压力为 8 MPa 时，滑动摩擦仍提供约 **362 N** 的阻力。
+
+![25 °C、干燥时，界面压力为 0、2、8 MPa 的抽出力随端位移变化的曲线](results/pressure_pullout.svg)
+
+[查看图中数据](results/pressure_pullout.csv) · [快速开始](#快速开始) · [用 Python 复现](#用-python-复现) · [全部算例](#全部算例)
+
+## 快速开始
+
+准备 **Python 3.11+**，建议先激活虚拟环境。求解器用 [`numpy.trapezoid`](https://numpy.org/doc/stable/reference/generated/numpy.trapezoid.html) 积分，需要 **NumPy 2.0+**。
+
+```bash
+git clone https://github.com/8cheh/TireTire.git
+cd TireTire
+python -m pip install "numpy>=2.0"
+python -m cord_debond.platform
+```
+
+在浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。计算在本机运行，使用期间请保持终端开启，结束时按 `Ctrl+C`。
+
+1. 保持 **抽出** 模式、25 °C 和相对湿度 0，将界面压力调到 **8 MPa**。
+2. 勾选 **叠上 25 °C 干燥无压力**，点击 **计算**，对比两条曲线脱粘前后的差异。
+3. 分别点击横坐标约为 2 mm 和 3 mm 的位置，查看抽出力、脱粘长度和下方的滑移分布。
+
+页面可调范围为 0–150 °C、0–12 MPa 和相对湿度 0–1（例如 `0.8` 表示 80%）。**界面压力**指橡胶作用在帘线表面的法向压力，不能直接用轮胎充气压力代替。
+
+### 在命令行查看基准结果
+
+```bash
+python -m cord_debond
+```
+
+程序输出抽出端位移（mm）、抽出力（N）和脱粘长度（mm）。基准工况下，位移从 2.00 mm 增至 2.25 mm 时，抽出力从 1222.02 N 降到 0 N，脱粘长度从 0 增至 80 mm。
+
+**为什么命令行和图中的峰值不同？** `peak_force` 取已保存各点中的最大值。命令行每隔 0.25 mm 取一点，得到 1222.02 N。[基准曲线](results/baseline_pullout.csv) 在极限位移的 99.5% 处多取了一点（约 2.158 mm），记录到 1318.44 N。比较峰值时，请先对齐采样位置。
+
+## 用 Python 复现
+
+在仓库根目录运行下面的代码。保持温度和湿度不变，只改变界面压力，比较图中三条曲线的终点。
+
+```python
+import numpy as np
+
+from cord_debond import ServiceCondition, make_pullout, solve_pullout
+
+displacements = np.linspace(0.0, 3.0, 13)  # mm
+for pressure in (0, 2, 8):
+    state = ServiceCondition(
+        temperature_c=25, pressure_mpa=pressure, relative_humidity=0
+    )
+    curve = solve_pullout(make_pullout(state), displacements)
+    print(f"{pressure} MPa  {curve.force[-1]:.2f} N  {curve.debond_length[-1]:.1f} mm")
+```
+
+```text
+0 MPa  0.00 N  80.0 mm
+2 MPa  90.48 N  80.0 mm
+8 MPa  361.91 N  80.0 mm
+```
+
+可以用摩擦力核对最后一行。完全脱粘且整段正向滑动时，抽出力等于接触面积 `2πrL` 乘以残余剪应力 `μp`。代入帘线半径 0.3 mm、埋入长度 80 mm、摩擦系数 0.3 和压力 8 MPa，得到 **2π × 0.3 × 80 × 0.3 × 8 ≈ 361.91 N**。
+
+### 区分端位移和界面滑移
+
+橡胶也会发生剪切变形，因此抽出端移动 1 mm，并不意味着界面滑动了 1 mm。两者的关系为 `u = δ + cτ`，其中 `u` 是帘线位移，`δ` 是界面滑移，`c` 是橡胶剪切柔度，`τ` 是界面剪应力。刚性基体取 `c = 0`。
+
+| `PulloutCurve` 字段 | 含义 |
+| --- | --- |
+| `end_slip` | 每一步的帘线抽出端位移（mm），包括滑移控制的结果 |
+| `force` | 每一步的抽出力（N），反向滑动时可以为负 |
+| `debond_length` | 每一步已完全脱粘的长度（mm），不含部分损伤区 |
+| `z`、`slip` | 沿埋入段的坐标与最后一步的界面滑移（mm），`z[-1]` 对应抽出端 |
+
+需要每一步的滑移分布时，先创建空列表 `profiles = []`，再调用 `solve_pullout(make_pullout(state), displacements, profiles=profiles)`。`profiles[i]` 对应第 `i` 个位移点。
+
+## 全部算例
+
+| 想观察的现象 | 页面模式 / Python 函数 | 示例曲线 |
+| --- | --- | --- |
+| 橡胶剪切对抽出力的影响 | [导出脚本](cord_debond/export_curves.py) / `solve_pullout` | [橡胶与刚性基体](results/baseline_pullout.svg) |
+| 单个环境参数对抽出曲线的影响 | 抽出 / `solve_pullout` | [温度](results/temperature_pullout.svg) · [界面压力](results/pressure_pullout.svg) · [湿度](results/humidity_pullout.svg) |
+| 脱粘后往返抽拉时的摩擦换向 | 卸载再加载 / `solve_pullout` | [往返路径](results/reversal_pullout.svg) |
+| 刚性基体下的平衡路径 | 刚性弧长 / `solve_arc_length` | [弧长路径](results/arc_length_pullout.svg) |
+| 界面继续滑动时，抽出端位移如何折返 | 滑移回弹 / `solve_interface_slip` | [软化段回弹](results/softening_pullout.svg) |
+
+相邻两步的脱粘长度增量超过埋入长度的 20% 时，绘图程序会断开折线，避免把突跳画成连续过渡。页面的「刚性弧长」和「滑移回弹」只保留最后一步的滑移分布。
+
+仓库已附带七组 SVG 图和同名 CSV 数据。下载后可直接在浏览器打开 [`results/index.html`](results/index.html) 浏览。要重新生成并覆盖这些文件，在仓库根目录运行 `python -m cord_debond.export_curves`。
+
+## 模型与验证
+
+[求解器](cord_debond/pullout.py) 用一维剪滞模型描述单根帘线，埋入端自由，另一端受拉。[界面模型](cord_debond/cohesive.py) 用双线性内聚律描述黏结和软化，库仑摩擦只作用于已损伤的部分。
+
+在这组[环境参数](cord_debond/environment.py)下，升温或提高相对湿度都会降低橡胶剪切模量、界面强度和断裂能。**这些系数用于演示，尚未针对特定胶料标定。** 要预测实际试样的抽出力，需先用对应材料的试验数据标定参数。
+
+运行[测试](tests)可检查界面本构、求解路径、环境响应、绘图和本地服务。
+
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
