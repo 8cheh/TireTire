@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" role="img" aria-label="帘线抽出，基准工况">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="72" y="28" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="18" fill="#111827">帘线抽出，基准工况</text>
+<line x1="72" y1="404.00" x2="736" y2="404.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="408.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0</text>
+<line x1="72" y1="315.00" x2="736" y2="315.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="319.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">356</text>
+<line x1="72" y1="226.00" x2="736" y2="226.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="230.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">712</text>
+<line x1="72" y1="137.00" x2="736" y2="137.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="141.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1068</text>
+<line x1="72" y1="48.00" x2="736" y2="48.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="52.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1424</text>
+<line x1="72.00" y1="48" x2="72.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="72.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0.00</text>
+<line x1="404.00" y1="48" x2="404.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="404.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1.50</text>
+<line x1="736.00" y1="48" x2="736.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="736.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">3.00</text>
+<text x="404.00" y="452" text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出端位移 (mm)</text>
+<text x="18" y="226.00" text-anchor="middle" transform="rotate(-90 18 226.00)" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出力 (N)</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="72.00,404.00 116.27,373.45 160.53,342.90 204.80,312.34 249.07,281.79 293.33,251.24 337.60,220.69 381.87,190.13 426.13,159.58 470.40,129.03 514.67,98.48 549.59,74.37"/>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="558.93,404.00 603.20,404.00 647.47,404.00 691.73,404.00 736.00,404.00"/>
+<line x1="580" y1="56" x2="604" y2="56" stroke="#c2410c" stroke-width="2"/>
+<text x="610" y="60" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">含橡胶剪切</text>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="72.00,404.00 83.07,329.32 94.13,322.37 105.20,322.37 116.27,322.38 127.33,322.37 138.40,322.37 149.47,322.38 160.53,322.40"/>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="171.60,404.00 182.67,404.00"/>
+<line x1="580" y1="74" x2="604" y2="74" stroke="#1d4ed8" stroke-width="2"/>
+<text x="610" y="78" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">刚性基体</text>
+</svg>

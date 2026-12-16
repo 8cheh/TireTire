@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" role="img" aria-label="界面压力对抽出力的影响">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="72" y="28" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="18" fill="#111827">界面压力对抽出力的影响</text>
+<line x1="72" y1="404.00" x2="736" y2="404.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="408.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0</text>
+<line x1="72" y1="315.00" x2="736" y2="315.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="319.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">392</text>
+<line x1="72" y1="226.00" x2="736" y2="226.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="230.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">784</text>
+<line x1="72" y1="137.00" x2="736" y2="137.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="141.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1176</text>
+<line x1="72" y1="48.00" x2="736" y2="48.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="52.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1568</text>
+<line x1="72.00" y1="48" x2="72.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="72.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0.00</text>
+<line x1="404.00" y1="48" x2="404.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="404.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1.50</text>
+<line x1="736.00" y1="48" x2="736.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="736.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">3.00</text>
+<text x="404.00" y="452" text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出端位移 (mm)</text>
+<text x="18" y="226.00" text-anchor="middle" transform="rotate(-90 18 226.00)" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出力 (N)</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="72.00,404.00 116.27,376.26 160.53,348.52 204.80,320.78 249.07,293.03 293.33,265.29 337.60,237.55 381.87,209.81 426.13,182.07 470.40,154.33 514.67,126.59 549.59,104.70"/>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="558.93,404.00 603.20,404.00 647.47,404.00 691.73,404.00 736.00,404.00"/>
+<line x1="580" y1="56" x2="604" y2="56" stroke="#c2410c" stroke-width="2"/>
+<text x="610" y="60" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">0 MPa</text>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="72.00,404.00 116.27,376.26 160.53,348.52 204.80,320.78 249.07,293.03 293.33,265.29 337.60,237.55 381.87,209.81 426.13,182.07 470.40,154.33 514.67,126.59 553.71,102.12"/>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="558.93,383.46 603.20,383.46 647.47,383.46 691.73,383.46 736.00,383.46"/>
+<line x1="580" y1="74" x2="604" y2="74" stroke="#1d4ed8" stroke-width="2"/>
+<text x="610" y="78" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">2 MPa</text>
+<polyline fill="none" stroke="#15803d" stroke-width="2" points="72.00,404.00 116.27,376.26 160.53,348.52 204.80,320.78 249.07,293.03 293.33,265.29 337.60,237.55 381.87,209.81 426.13,182.07 470.40,154.33 514.67,126.59 558.93,98.84 598.01,74.37"/>
+<polyline fill="none" stroke="#15803d" stroke-width="2" points="603.20,321.84 647.47,321.84 691.73,321.84 736.00,321.84"/>
+<line x1="580" y1="92" x2="604" y2="92" stroke="#15803d" stroke-width="2"/>
+<text x="610" y="96" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">8 MPa</text>
+</svg>

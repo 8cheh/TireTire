@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" role="img" aria-label="滑开之后的卸载和再加载">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="72" y="28" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="18" fill="#111827">滑开之后的卸载和再加载</text>
+<line x1="72" y1="404.00" x2="736" y2="404.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="408.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">-391</text>
+<line x1="72" y1="315.00" x2="736" y2="315.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="319.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">99</text>
+<line x1="72" y1="226.00" x2="736" y2="226.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="230.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">589</text>
+<line x1="72" y1="137.00" x2="736" y2="137.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="141.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1078</text>
+<line x1="72" y1="48.00" x2="736" y2="48.00" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="52.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1568</text>
+<line x1="72" y1="332.97" x2="736" y2="332.97" stroke="#9ca3af" stroke-width="1"/>
+<text x="64" y="336.97" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0</text>
+<line x1="72.00" y1="48" x2="72.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="72.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0.00</text>
+<line x1="404.00" y1="48" x2="404.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="404.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">1.50</text>
+<line x1="736.00" y1="48" x2="736.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
+<text x="736.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">3.00</text>
+<text x="404.00" y="452" text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出端位移 (mm)</text>
+<text x="18" y="226.00" text-anchor="middle" transform="rotate(-90 18 226.00)" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出力 (N)</text>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="72.00,332.97 293.33,221.94 514.67,110.91 598.01,69.11"/>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="736.00,267.21 514.67,376.64 293.33,398.74 514.67,289.31 736.00,267.21"/>
+<line x1="580" y1="56" x2="604" y2="56" stroke="#c2410c" stroke-width="2"/>
+<text x="610" y="60" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">8 MPa</text>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="72.00,332.97 293.33,287.51 514.67,242.05 579.05,228.85"/>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="736.00,300.09 514.67,345.55 293.33,365.86 514.67,320.39 736.00,300.09"/>
+<line x1="580" y1="74" x2="604" y2="74" stroke="#1d4ed8" stroke-width="2"/>
+<text x="610" y="78" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">100 °C，湿度 0.8，4 MPa</text>
+</svg>

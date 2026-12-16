@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>帘线抽出曲线</title>
+<body style="font-family: Microsoft YaHei, Segoe UI, sans-serif; max-width: 800px; margin: 24px;">
+<h1>帘线抽出曲线</h1>
+<p>交互页面在同一处调温度、压力和湿度：<code>python -m cord_debond.platform</code>，然后打开 http://127.0.0.1:8765 。下面这些图是固定工况的存档。</p>
+<p>基准是 25 °C、界面压力 0、干燥。横轴是抽出端的帘线位移。橡胶按 Chen–Yan 的对数剪切场，在半径 1 mm 处夹持，剪切模量 2 MPa，和界面弹簧串联。温度和湿度同时降低橡胶剪切模量、界面强度和断裂能。压力按 Alfano–Sacco，只作用在已经损伤的界面上，脱开之后留下摩擦尾力。刚性基体曲线是同一界面在不计橡胶剪切时的稳态扩展。</p>
+<p>位移控制过了极限点会跳到完全脱开。温度、压力和湿度曲线在各自的极限位移附近补了一个点，所以跳开之前的峰值还在图上。弧长法按 diffcohesive 里的 Crisfield 圆柱约束把刚性基体的回弹补出来。无压力时前沿停在 326 N；4 MPa 时前沿约 355 N，其后按摩擦尾流随脱开长度上升。橡胶剪切下改由加载端界面滑移控制，帘线位移从大约 2.17 mm、1325 N 折返，滑移保持在加载端。</p>
+<p>整段滑开之后再减小抽出端位移，摩擦先粘着，附加滑移是 A cosh(βz)；剪力到反向库仑极限后，加载端改走反向抛物线，抽出力可以变成负的。再加载一小段时非弹性滑移保持不动，整段叠上同一条 cosh。图里的折线因此会穿过零线。</p>
+<h2>基准抽出曲线</h2>
+<img src="baseline_pullout.svg" alt="基准抽出曲线" width="760">
+<h2>温度</h2>
+<img src="temperature_pullout.svg" alt="温度" width="760">
+<h2>界面压力</h2>
+<img src="pressure_pullout.svg" alt="界面压力" width="760">
+<h2>湿度</h2>
+<img src="humidity_pullout.svg" alt="湿度" width="760">
+<h2>刚性基体的弧长路径</h2>
+<img src="arc_length_pullout.svg" alt="刚性基体的弧长路径" width="760">
+<h2>滑开后的卸载和再加载</h2>
+<img src="reversal_pullout.svg" alt="滑开后的卸载和再加载" width="760">
+<h2>橡胶剪切下的回弹</h2>
+<img src="softening_pullout.svg" alt="橡胶剪切下的回弹" width="760">
+</body>
+</html>

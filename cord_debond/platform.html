@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帘线脱粘</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1c1917;
+    --muted: #57534e;
+    --line: #e7e5e4;
+    --paper: #faf7f2;
+    --card: #ffffff;
+    --accent: #c2410c;
+    --reference: #a8a29e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+  }
+  header, main { max-width: 1120px; margin: 0 auto; padding: 20px 24px; }
+  header { padding-bottom: 0; }
+  h1 { font-size: 28px; font-weight: 650; margin: 0 0 8px; }
+  header p { margin: 0; max-width: 760px; color: var(--muted); line-height: 1.5; }
+  main { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+  form, .chart, .metrics {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  form { padding: 16px; display: grid; gap: 14px; }
+  label { display: grid; gap: 6px; font-size: 14px; }
+  .value { color: var(--muted); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+  legend { font-size: 14px; margin-bottom: 4px; }
+  button {
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: white;
+    font: inherit;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.6; cursor: progress; }
+  .check { grid-template-columns: 1fr auto; align-items: center; }
+  .chart { padding: 12px 12px 4px; }
+  canvas { width: 100%; height: auto; display: block; }
+  .caption { min-height: 1.4em; margin: 4px 8px 8px; color: var(--muted); font-size: 13px; }
+  .metrics { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; }
+  .metrics div { padding: 14px 16px; border-top: 1px solid var(--line); }
+  .metrics div:nth-child(-n + 4) { border-top: 0; }
+  .metrics dt { color: var(--muted); font-size: 12px; }
+  .metrics dd { margin: 4px 0 0; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .error { color: #b91c1c; min-height: 1.2em; margin: 0; }
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; }
+    .metrics { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>帘线脱粘</h1>
+  <p>一根帘线从夹持的橡胶里抽出。界面按 Alfano–Sacco，压力只进损伤部分的摩擦；橡胶剪切按 Chen–Yan。温度和湿度同时降低刚度、强度、断裂能和橡胶剪切模量。</p>
+</header>
+<main>
+  <form id="controls">
+    <label>温度 <span class="value" id="temperature-readout">25 °C</span>
+      <input id="temperature" type="range" min="0" max="150" step="1" value="25">
+    </label>
+    <label>界面压力 <span class="value" id="pressure-readout">0 MPa</span>
+      <input id="pressure" type="range" min="0" max="12" step="0.5" value="0">
+    </label>
+    <label>相对湿度 <span class="value" id="humidity-readout">0</span>
+      <input id="humidity" type="range" min="0" max="1" step="0.05" value="0">
+    </label>
+    <fieldset>
+      <legend>路径</legend>
+      <label><input type="radio" name="path" value="pullout" checked> 抽出</label>
+      <label><input type="radio" name="path" value="reversal"> 卸载再加载</label>
+      <label><input type="radio" name="path" value="arc"> 刚性弧长</label>
+      <label><input type="radio" name="path" value="slip"> 滑移回弹</label>
+    </fieldset>
+    <label class="check">叠上 25 °C 干燥无压力
+      <input id="overlay" type="checkbox" checked>
+    </label>
+    <button id="run" type="submit">计算</button>
+    <p class="error" id="error"></p>
+  </form>
+  <section>
+    <div class="chart">
+      <canvas id="force" width="760" height="380"></canvas>
+      <p class="caption" id="force-caption">抽出力随抽出端位移。脱开突然跳过 0.2 倍埋入长度时，折线断开。</p>
+    </div>
+    <div class="chart">
+      <canvas id="profile" width="760" height="260"></canvas>
+      <p class="caption" id="profile-caption">沿埋入长度的界面滑移。点抽出力曲线上的一个点，看这一步的分布。</p>
+    </div>
+  </section>
+  <dl class="metrics" id="metrics"></dl>
+</main>
+<script>
+const temperature = document.querySelector("#temperature");
+const pressure = document.querySelector("#pressure");
+const humidity = document.querySelector("#humidity");
+const overlay = document.querySelector("#overlay");
+const run = document.querySelector("#run");
+const error = document.querySelector("#error");
+const forceCanvas = document.querySelector("#force");
+const profileCanvas = document.querySelector("#profile");
+const forceCaption = document.querySelector("#force-caption");
+const profileCaption = document.querySelector("#profile-caption");
+const metrics = document.querySelector("#metrics");
+
+let reference = null;
+let current = null;
+let selected = 0;
+
+function readout() {
+  document.querySelector("#temperature-readout").textContent = `${temperature.value} °C`;
+  document.querySelector("#pressure-readout").textContent = `${Number(pressure.value).toFixed(1)} MPa`;
+  document.querySelector("#humidity-readout").textContent = Number(humidity.value).toFixed(2);
+}
+
+function payload() {
+  const path = document.querySelector('input[name="path"]:checked').value;
+  return {
+    temperature_c: Number(temperature.value),
+    pressure_mpa: Number(pressure.value),
+    relative_humidity: Number(humidity.value),
+    path,
+  };
+}
+
+async function solve(body) {
+  const response = await fetch("/api/solve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "计算没有完成");
+  return data;
+}
+
+function segments(series) {
+  const parts = [[]];
+  let previous = 0;
+  for (const point of series.points) {
+    if (parts.at(-1).length && point.debond_length - previous > 0.2 * series.length) parts.push([]);
+    parts.at(-1).push(point);
+    previous = point.debond_length;
+  }
+  return parts.filter((part) => part.length >= 2);
+}
+
+function drawForce() {
+  const canvas = forceCanvas;
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 760;
+  const height = 380;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const series = [];
+  if (current) series.push(current);
+  if (overlay.checked && reference && reference !== current && reference.path === current.path) {
+    series.push(reference);
+  }
+  const points = series.flatMap((item) => item.points);
+  if (!points.length) return;
+  const forces = points.map((point) => point.force);
+  const slips = points.map((point) => point.end_slip);
+  const xMax = Math.max(1e-6, ...slips);
+  const rawMax = Math.max(0, ...forces);
+  const rawMin = Math.min(0, ...forces);
+  const yMax = Math.max(rawMax * 1.08, 1);
+  const yMin = rawMin < 0 ? Math.min(rawMin * 1.08, -1) : 0;
+  const left = 64, right = 16, top = 16, bottom = 36;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const xOf = (value) => left + plotWidth * value / xMax;
+  const yOf = (value) => top + plotHeight * (1 - (value - yMin) / (yMax - yMin));
+  ctx.strokeStyle = "#e7e5e4";
+  ctx.fillStyle = "#57534e";
+  ctx.font = "12px Segoe UI, sans-serif";
+  ctx.textAlign = "right";
+  for (const fraction of [0, 0.5, 1]) {
+    const y = yOf(yMin + (yMax - yMin) * fraction);
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + plotWidth, y);
+    ctx.stroke();
+    ctx.fillText(Math.round(yMin + (yMax - yMin) * fraction).toString(), left - 8, y + 4);
+  }
+  if (yMin < 0 && yMax > 0) {
+    ctx.strokeStyle = "#a8a29e";
+    ctx.beginPath();
+    ctx.moveTo(left, yOf(0));
+    ctx.lineTo(left + plotWidth, yOf(0));
+    ctx.stroke();
+  }
+  ctx.textAlign = "center";
+  ctx.fillText("抽出端位移 (mm)", left + plotWidth / 2, height - 8);
+  const colors = current === reference ? ["#c2410c"] : ["#c2410c", "#a8a29e"];
+  series.forEach((item, index) => {
+    ctx.strokeStyle = colors[index] || "#c2410c";
+    ctx.lineWidth = index === 0 ? 2.2 : 1.4;
+    ctx.setLineDash(index === 0 ? [] : [5, 4]);
+    for (const part of segments(item)) {
+      ctx.beginPath();
+      part.forEach((point, order) => {
+        const x = xOf(point.end_slip);
+        const y = yOf(point.force);
+        if (order === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+  });
+  ctx.setLineDash([]);
+  if (current) {
+    const point = current.points[selected];
+    ctx.fillStyle = "#c2410c";
+    ctx.beginPath();
+    ctx.arc(xOf(point.end_slip), yOf(point.force), 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  canvas._map = { xOf, yOf, left, plotWidth, xMax };
+}
+
+function drawProfile() {
+  const canvas = profileCanvas;
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 760;
+  const height = 260;
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const point = current && current.points[selected];
+  if (!point || !point.slip) {
+    ctx.fillStyle = "#57534e";
+    ctx.font = "14px Microsoft YaHei, Segoe UI, sans-serif";
+    ctx.fillText("这一步没有留下滑移分布。", 24, 40);
+    return;
+  }
+  const slip = point.slip;
+  const z = current.z;
+  const marks = [current.properties.delta_0, current.properties.delta_f];
+  const yMax = Math.max(1e-6, ...slip, ...marks) * 1.08;
+  const yMin = Math.min(0, ...slip);
+  const left = 64, right = 16, top = 16, bottom = 36;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const xOf = (value) => left + plotWidth * value / current.length;
+  const yOf = (value) => top + plotHeight * (1 - (value - yMin) / (yMax - yMin));
+  ctx.strokeStyle = "#e7e5e4";
+  ctx.fillStyle = "#57534e";
+  ctx.font = "12px Segoe UI, sans-serif";
+  ctx.textAlign = "right";
+  for (const fraction of [0, 0.5, 1]) {
+    const y = yOf(yMin + (yMax - yMin) * fraction);
+    ctx.beginPath();
+    ctx.moveTo(left, y);
+    ctx.lineTo(left + plotWidth, y);
+    ctx.stroke();
+    ctx.fillText((yMin + (yMax - yMin) * fraction).toFixed(3), left - 8, y + 4);
+  }
+  ctx.strokeStyle = "#fdba74";
+  ctx.setLineDash([4, 3]);
+  for (const mark of marks) {
+    ctx.beginPath();
+    ctx.moveTo(left, yOf(mark));
+    ctx.lineTo(left + plotWidth, yOf(mark));
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = "#1d4ed8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  slip.forEach((value, index) => {
+    const x = xOf(z[index]);
+    const y = yOf(value);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#57534e";
+  ctx.fillText("距自由端 (mm)", left + plotWidth / 2, height - 8);
+}
+
+function nearestPoint(event) {
+  if (!current || !forceCanvas._map) return;
+  const rect = forceCanvas.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const map = forceCanvas._map;
+  const displacement = ((x - map.left) / map.plotWidth) * map.xMax;
+  let best = 0;
+  let distance = Infinity;
+  current.points.forEach((point, index) => {
+    const gap = Math.abs(point.end_slip - displacement);
+    if (gap < distance) {
+      distance = gap;
+      best = index;
+    }
+  });
+  selected = best;
+  render();
+}
+
+function metric(term, value) {
+  return `<div><dt>${term}</dt><dd>${value}</dd></div>`;
+}
+
+function render() {
+  drawForce();
+  drawProfile();
+  if (!current) return;
+  const point = current.points[selected];
+  const props = current.properties;
+  forceCaption.textContent =
+    `第 ${selected + 1} 点：位移 ${point.end_slip.toFixed(3)} mm，抽出力 ${point.force.toFixed(1)} N，脱开 ${point.debond_length.toFixed(2)} mm。`;
+  profileCaption.textContent = point.slip
+    ? "橙线是起裂滑移和完全分离。纵轴是界面滑移。"
+    : "刚性弧长和滑移回弹只保留路径终点的滑移分布。";
+  metrics.innerHTML = [
+    metric("这一步抽出力", `${point.force.toFixed(1)} N`),
+    metric("稳态前沿力", `${props.propagation_force.toFixed(1)} N`),
+    metric("位移极限", `${props.limit_displacement.toFixed(3)} mm`),
+    metric("残余剪力", `${props.residual_traction.toFixed(2)} MPa`),
+    metric("界面峰值", `${props.peak_traction.toFixed(2)} MPa`),
+    metric("断裂能", `${props.fracture_energy.toFixed(3)} N/mm`),
+    metric("橡胶柔度", `${props.matrix_compliance.toFixed(4)} mm/MPa`),
+    metric("橡胶剪切模量", `${props.rubber_shear.toFixed(3)} MPa`),
+  ].join("");
+}
+
+async function compute() {
+  readout();
+  error.textContent = "";
+  run.disabled = true;
+  try {
+    const body = payload();
+    const same = body.temperature_c === 25 && body.pressure_mpa === 0 && body.relative_humidity === 0;
+    current = same && reference && reference.path === body.path ? reference : await solve(body);
+    if (overlay.checked && !same && body.path === "pullout") {
+      try {
+        if (!reference || reference.path !== body.path) {
+          reference = await solve({
+            temperature_c: 25,
+            pressure_mpa: 0,
+            relative_humidity: 0,
+            path: body.path,
+          });
+        }
+      } catch (exc) {
+        reference = null;
+        error.textContent = `基准曲线没有算出来：${exc.message}`;
+      }
+    }
+    selected = current.points.reduce(
+      (best, point, index) => (point.force > current.points[best].force ? index : best),
+      0,
+    );
+    render();
+  } catch (exc) {
+    error.textContent = exc.message;
+  } finally {
+    run.disabled = false;
+  }
+}
+
+document.querySelector("#controls").addEventListener("input", readout);
+document.querySelector("#controls").addEventListener("submit", (event) => {
+  event.preventDefault();
+  compute();
+});
+overlay.addEventListener("change", render);
+function syncOverlay() {
+  const pullout = document.querySelector('input[name="path"]:checked').value === "pullout";
+  overlay.disabled = !pullout;
+  overlay.closest("label").style.opacity = pullout ? "1" : "0.45";
+}
+
+document.querySelectorAll('input[name="path"]').forEach((input) => {
+  input.addEventListener("change", () => {
+    reference = null;
+    syncOverlay();
+    compute();
+  });
+});
+forceCanvas.addEventListener("click", nearestPoint);
+window.addEventListener("resize", render);
+readout();
+syncOverlay();
+compute();
+</script>
+</body>
+</html>
