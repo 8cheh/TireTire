@@ -7,18 +7,21 @@ calls back into this process, so the curves are the same solver the tests use.
 from __future__ import annotations
 
 import json
+import math
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
 
+from cord_debond.benchmarks import comparisons
 from cord_debond.environment import (
     ServiceCondition,
     cord_modulus,
     make_pullout,
     rubber_shear_modulus,
 )
+from cord_debond.lab import lab_case
 from cord_debond.pullout import (
     CordPullout,
     PulloutSolverError,
@@ -29,7 +32,13 @@ from cord_debond.pullout import (
     solve_pullout,
 )
 
-PAGE = Path(__file__).with_name("platform.html")
+PAGE = Path(__file__).with_name("lab.html")
+ASSETS = {
+    "/": (PAGE, "text/html"),
+    "/classic": (PAGE.with_name("platform.html"), "text/html"),
+    "/lab.css": (PAGE.with_name("lab.css"), "text/css"),
+    "/lab.js": (PAGE.with_name("lab.js"), "text/javascript"),
+}
 NODES = 121
 HOST = "127.0.0.1"
 PORT = 8765
@@ -75,7 +84,7 @@ def solve_case(
         curve = solve_pullout(problem, _targets(problem, path, limit), profiles)
     points = []
     for end, force, debond, slip in zip(
-        curve.end_slip, curve.force, curve.debond_length, profiles
+        curve.end_slip, curve.force, curve.debond_length, profiles, strict=True
     ):
         points.append(
             {
@@ -132,32 +141,51 @@ def _num(value: float) -> float:
 
 class PlatformHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        if self.path.split("?", 1)[0] != "/":
+        path = self.path.split("?", 1)[0]
+        if path == "/api/benchmarks":
+            self._send(200, json.dumps(comparisons(), allow_nan=False).encode(), "application/json")
+            return
+        if path not in ASSETS:
             self._send(404, b'{"error":"not found"}', "application/json")
             return
-        self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        asset, mime = ASSETS[path]
+        self._send(200, asset.read_bytes(), mime + "; charset=utf-8")
 
     def do_POST(self) -> None:
-        if self.path.split("?", 1)[0] != "/api/solve":
+        path = self.path.split("?", 1)[0]
+        if path not in ("/api/solve", "/api/layers"):
             self._send(404, b'{"error":"not found"}', "application/json")
             return
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
         if length <= 0 or length > 4096:
             self._send(400, b'{"error":"request body is missing or too large"}', "application/json")
             return
         try:
             payload = json.loads(self.rfile.read(length))
-            result = cached_case(
-                round(float(payload["temperature_c"]), 1),
-                round(float(payload["pressure_mpa"]), 2),
-                round(float(payload["relative_humidity"]), 3),
-                str(payload.get("path", "pullout")),
-            )
-        except (KeyError, TypeError, ValueError, PulloutSolverError) as exc:
+            if path == "/api/layers":
+                result = lab_case(payload)
+            else:
+                values = [
+                    float(payload[k])
+                    for k in ("temperature_c", "pressure_mpa", "relative_humidity")
+                ]
+                if not all(map(math.isfinite, values)):
+                    raise ValueError("参数必须为有限数")
+                result = cached_case(
+                    round(values[0], 1),
+                    round(values[1], 2),
+                    round(values[2], 3),
+                    str(payload.get("path", "pullout")),
+                )
+            encoded = json.dumps(result, allow_nan=False).encode("utf-8")
+        except (KeyError, TypeError, ValueError, ArithmeticError, PulloutSolverError) as exc:
             body = json.dumps({"error": str(exc)}).encode("utf-8")
             self._send(400, body, "application/json")
             return
-        self._send(200, json.dumps(result).encode("utf-8"), "application/json")
+        self._send(200, encoded, "application/json")
 
     def log_message(self, format: str, *args) -> None:
         return

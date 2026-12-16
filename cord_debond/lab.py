@@ -1,0 +1,91 @@
+"""Validated inputs and JSON-ready output for the layered pull-out lab."""
+
+from dataclasses import asdict
+from math import ceil, isfinite
+
+import numpy as np
+
+from .environment import ServiceCondition
+from .layered import LayeredPullout, Specimen
+
+LIMITS = {
+    "radius": (0.05, 4),
+    "outer_radius": (0.1, 40),
+    "length": (1, 400),
+    "layer": (0, 5),
+    "fill": (0.1, 1),
+    "steel_e": (10000, 300000),
+    "rubber_g": (0.1, 100),
+    "layer_g": (0.1, 500),
+    "mu": (0, 1),
+    "strength": (0.5, 60),
+    "energy": (0.01, 200),
+    "stiffness": (10, 100000),
+    "temperature_c": (0, 150),
+    "relative_humidity": (0, 1),
+    "pressure_mpa": (0, 12),
+}
+
+
+def lab_case(inputs):
+    s, env = asdict(Specimen()), asdict(ServiceCondition())
+    if not isinstance(inputs, dict) or inputs.keys() - LIMITS.keys():
+        raise ValueError("请输入有效的试样和环境参数")
+    for key, value in inputs.items():
+        lo, hi = LIMITS[key]
+        if type(value) not in (int, float) or not lo <= value <= hi:
+            raise ValueError(f"{key} 须在 {lo} 到 {hi} 之间")
+        (s if key in s else env)[key] = value
+    m = LayeredPullout(Specimen(**s), ServiceCondition(**env))
+    points = m.path()
+    profile = np.linspace(0, m.L, 101)
+    # Independent quadrature of transferred shear on the actual subintervals.
+    nodes, weights = np.polynomial.legendre.leggauss(24)
+    peak = max(p.force for p in points)
+    error = 0.0
+    rows = []
+    for p in points:
+        # Resolve the exponential boundary layer even for very long specimens.
+        # This partition affects only the independent balance check.
+        count = max(1, ceil(m.beta * p.a / 24))
+        edges = np.r_[np.linspace(0, p.a, count + 1), p.b, m.L]
+        half = np.diff(edges) / 2
+        grid = edges[:-1, None] + half[:, None] * (1 + nodes)
+        balance = m.P * (half @ (m.fields(p, grid)["traction"] @ weights))
+        error = max(error, abs(p.force - balance))
+        # Sample both one-sided limits to avoid smoothing an abrupt front.
+        ahead = np.nextafter(p.b, m.L) if m.jump and 0 < p.b < m.L else p.b
+        z = np.unique(np.r_[profile, p.a, p.b, ahead])
+        field = m.fields(p, z)
+        rows.append(
+            dict(
+                u=float(p.end),
+                f=float(p.force),
+                a=float(p.a),
+                b=float(p.b),
+                stage=p.stage,
+                z=z.round(8).tolist(),
+                **{key: val.round(9).tolist() for key, val in field.items()},
+            )
+        )
+    if not isfinite(error) or error > 1e-6 * max(peak, 1.0):
+        raise ArithmeticError("轴力与剪应力积分不平衡，请检查极端参数组合")
+    return {
+        "inputs": {**s, **env},
+        "points": rows,
+        "balance": float(error),
+        "properties": {
+            "EA": m.EA,
+            "K": m.K,
+            "ca": m.ca,
+            "cm": m.cm,
+            "k": m.k,
+            "G": m.G,
+            "residual": m.residual,
+            "tau": m.tau,
+            "onset": m.u0,
+            "effective": m.u0 * m.K,
+            "transfer": 1 / m.beta,
+            "jump": bool(m.jump),
+        },
+    }
