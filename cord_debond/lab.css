@@ -83,3 +83,8 @@ label input{width:92px}#compare{padding:13px}.actions button,select{font-size:13
 @media(max-width:400px){.brand svg{display:none}nav{gap:7px}#cursor{font-size:12px}.between{gap:5px}.metrics span{font-size:12px}#step{font-size:11px}}
 #profileExport{font-size:12px}.actions{flex-wrap:wrap}
 @media(max-width:430px){.top{gap:4px}.wrap{width:94%}.top nav{gap:6px}.top a{font-size:11px}.stack .actions{gap:6px}}
+.rig-info{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;background:#f5faf9;border-color:#cce4df}
+.rig-info span{color:var(--muted);font-size:12px;display:block}
+.rig-info b{font-size:16px;font-variant-numeric:tabular-nums;color:#11645e}
+#singleLegend:before{background:#8395ac}
+@media(max-width:600px){.rig-info{grid-template-columns:1fr;gap:8px}.rig-info div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}.rig-info b{font-size:14px}}
