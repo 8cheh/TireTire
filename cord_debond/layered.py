@@ -7,7 +7,7 @@ See MODEL.md for the assumptions, jump criterion and validation envelope.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from math import acos, atan2, cos, cosh, hypot, isfinite, log1p, pi, sin, sqrt, tanh
 
 import numpy as np
@@ -53,6 +53,47 @@ class Specimen:
 
 
 @dataclass(frozen=True)
+class TestRig:
+    """External series elements. Length in mm, frame compliance in mm/kN.
+
+    free_ea (N) overrides the embedded EA for a separately measured taut cord.
+    Zero uses the temperature-adjusted axial rigidity of the embedded segment.
+    """
+
+    free_length: float = 0.0
+    frame_compliance: float = 0.0
+    free_ea: float = 0.0
+
+    def __post_init__(self):
+        for value in (self.free_length, self.frame_compliance, self.free_ea):
+            if not isfinite(value) or value < 0:
+                raise ValueError("外露长度、机架柔度和外露段轴向刚度须为非负有限数")
+
+    @classmethod
+    def from_gauge_tests(cls, free_length, gauges, stiffness):
+        """Fit L/EA + C_frame from unembedded tensile tests at several lengths.
+
+        Inputs are gauge lengths in mm and slopes dF/dD in N/mm measured
+        over the same taut range. Each test gets equal weight in compliance.
+        """
+        x, k = np.asarray(gauges, float), np.asarray(stiffness, float)
+        if (
+            x.ndim != 1
+            or x.shape != k.shape
+            or x.size < 2
+            or not np.isfinite([x, k]).all()
+            or np.any(x <= 0)
+            or np.any(k <= 0)
+        ):
+            raise ValueError("请提供至少两组有效标距和正的力–横梁位移斜率")
+        design = np.column_stack([x, np.ones_like(x)])
+        (slope, intercept), _, rank, _ = np.linalg.lstsq(design, 1 / k, rcond=None)
+        if rank < 2 or slope <= 0 or intercept < -1e-10 * np.max(1 / k):
+            raise ValueError("无法辨识正刚度和非负柔度，请检查标距差异和拟合区间")
+        return cls(free_length, float(1000 * max(0, intercept)), float(1 / slope))
+
+
+@dataclass(frozen=True)
 class State:
     """Positions a and b delimit intact [0,a], softening [a,b] and sliding [b,L]."""
 
@@ -63,6 +104,7 @@ class State:
     end: float
     force: float
     stage: str
+    travel: float  # crosshead displacement, includes the external elastic extension
 
 
 def _first_zero(func, hi):
@@ -84,7 +126,13 @@ def _first_zero(func, hi):
 class LayeredPullout:
     """Axial shear lag with monotone bilinear cohesion + mobilized friction."""
 
-    def __init__(self, specimen: Specimen | None = None, condition: ServiceCondition | None = None):
+    def __init__(
+        self,
+        specimen: Specimen | None = None,
+        condition: ServiceCondition | None = None,
+        *,
+        rig: TestRig | None = None,
+    ):
         specimen = specimen if specimen is not None else Specimen()
         condition = condition if condition is not None else ServiceCondition()
         self.specimen = s = specimen
@@ -98,6 +146,12 @@ class LayeredPullout:
         self.P = 2 * pi * s.radius
         self.EA = s.steel_e * pi * s.radius**2 * s.fill * (1 - CORD_MODULUS_PER_C * dt)
         self.q = self.P / self.EA
+        self.rig = rig or TestRig()
+        self.free_c = self.rig.free_length / (self.rig.free_ea or self.EA)
+        self.frame_c = self.rig.frame_compliance / 1000
+        self.external_c = self.free_c + self.frame_c
+        if not isfinite(self.external_c * self.EA):
+            raise ValueError("加载系统柔度超出数值范围")
         # Same force per axial length in each annulus, referenced to steel area.
         mid = s.radius + s.layer
         self.ca = s.radius * log1p(s.layer / s.radius) / (s.layer_g * shear)
@@ -128,6 +182,8 @@ class LayeredPullout:
             self.omega = sqrt(self.q * (self.tau - self.residual) / (self.uf - self.u0))
         if not isfinite(self.beta * self.L) or self.beta * self.L > 300:
             raise ValueError("长度超过当前剪滞模型的数值范围")
+        self.initial_stiffness = self.EA * self.beta * tanh(self.beta * self.L)
+        self.apparent_stiffness = 1 / (1 / self.initial_stiffness + self.external_c)
         self.onset = self.elastic(self.u0)
         self.stop = 1.0 if self.jump else 2.0
         turn = _first_zero(lambda x: self._sensitivity(x)[0], 1.0)
@@ -136,14 +192,17 @@ class LayeredPullout:
         self.fold = self.front(self.limit)
         self.peak = self.front(self.peak_progress)
         self.landing = None
-        if self.limit < self.stop and self.front(self.stop).end > self.fold.end:
+        if self.limit < self.stop and self.front(self.stop).travel > self.fold.travel:
             # Pressure may leave a partially softened stable branch after the jump.
-            self.landing = self._invert(self.fold.end, 1.0, self.stop)
+            self.landing = self._invert(self.fold.travel, 1.0, self.stop)
+
+    def _state(self, a, b, start, slope, end, force, stage):
+        return State(a, b, start, slope, end, force, stage, end + self.external_c * force)
 
     def elastic(self, u):
         if not 0 <= u <= self.u0:
             raise ValueError("位移超出弹性段")
-        return State(
+        return self._state(
             self.L,
             self.L,
             u,
@@ -158,7 +217,7 @@ class LayeredPullout:
         start = end - 0.5 * slope * self.L
         if not isfinite(end) or start < self.uf - 1e-9 * max(self.uf, 1.0):
             raise ValueError("整段滑移所需的位移不足")
-        return State(0.0, 0.0, start, 0.0, end, self.EA * slope, "sliding")
+        return self._state(0.0, 0.0, start, 0.0, end, self.EA * slope, "sliding")
 
     def _soft(self, start, slope, x):
         """Transfer u, u' across distance x using a cancellation-free cosine."""
@@ -190,16 +249,18 @@ class LayeredPullout:
         tail = self.L - b
         acc = self.q * self.residual
         end = u + v * tail + 0.5 * acc * tail**2
-        return State(a, b, start, slope, end, self.EA * (v + acc * tail), "front")
+        return self._state(a, b, start, slope, end, self.EA * (v + acc * tail), "front")
 
     def _sensitivity(self, x):
-        """Signs of dU/dx and dF/dx during front advance x in [0,1].
+        """Signs of d(travel)/dx and dF/dx during front advance x in [0,1].
 
         Transfer the linearized field through each zone. On the continuous
         branch cancel the common positive factor L*u'(a) before a -> 0.
         """
         st = self.front(x)
-        tail = self.L - st.b
+        # dD = dU + C_ext dF. The extra length is only in the tangent:
+        # the grips and the free segment transfer no interfacial shear.
+        tail = self.L - st.b + self.EA * self.external_c
         if self.jump:
             dv = self.q * (self.residual - self.K * self.u0 / cosh(self.beta * st.a) ** 2)
             return st.slope + dv * tail, dv
@@ -214,35 +275,42 @@ class LayeredPullout:
         """Locate the stable crossing bracketed by a lower and upper displacement."""
         for _ in range(55):
             mid = (lo + hi) / 2
-            if self.front(mid).end < end:
+            if self.front(mid).travel < end:
                 lo = mid
             else:
                 hi = mid
         return hi
 
     def at(self, end, *, side="after"):
-        """State at an imposed displacement in mm on a virgin monotone test.
+        """State at imposed crosshead travel (mm) on a virgin monotone test.
+
+        The legacy argument name 'end' denotes travel. With an ideal rig
+        travel equals the embedded-end displacement State.end.
 
         At a force drop, use side="before" for the left limit. This function
         is stateless. Do not use it to simulate unloading.
         """
         if not isfinite(end) or end < 0 or side not in ("before", "after"):
             raise ValueError("请输入非负有限位移，并选择 before 或 after")
-        if end < self.u0:
-            return self.elastic(end)
-        if end < self.fold.end:
+        if end < self.onset.travel:
+            return self.elastic(self.u0 * (end / self.onset.travel))
+        if end < self.fold.travel:
             return self.front(self._invert(end, 0.0, self.limit))
-        if end == self.fold.end and (side == "before" or self.limit == self.stop):
+        if end == self.fold.travel and (side == "before" or self.limit == self.stop):
             return self.fold
-        if self.landing is not None and end < self.front(self.stop).end:
+        if self.landing is not None and end < self.front(self.stop).travel:
             return self.front(self._invert(end, self.landing, self.stop))
-        return self.sliding(end)
+        return self._slide_at_travel(end)
+
+    def _slide_at_travel(self, travel):
+        force = self.P * self.L * self.residual
+        return replace(self.sliding(travel - self.external_c * force), travel=travel)
 
     def path(self, resolution=72):
         """Trace the first displacement-controlled branch, then the sliding tail.
 
         Force and displacement extrema are localized independently of sampling.
-        A jump consists of two equilibria at equal end displacement.
+        A jump consists of two equilibria at equal crosshead travel.
         """
         if not isinstance(resolution, int) or not 8 <= resolution <= 1000:
             raise ValueError("路径分辨率须为 8 到 1000 之间的整数")
@@ -252,21 +320,22 @@ class LayeredPullout:
         steps = np.unique(np.r_[np.linspace(0, limit, resolution + 1), peak, min(1.0, limit)])
         for p in steps[1:]:
             point = self.front(float(p))
-            if point.end < states[-1].end - 1e-8:
+            if point.travel < states[-1].travel - 1e-8:
                 raise ArithmeticError("检测到未解析的回折点")
-            if point.end > states[-1].end or abs(point.force - states[-1].force) > 1e-9:
+            if point.travel > states[-1].travel or abs(point.force - states[-1].force) > 1e-9:
                 states.append(point)
-        end = states[-1].end
+        travel = states[-1].travel
         if limit < self.stop:
             if self.landing is not None:
+                states.append(replace(self.front(self.landing), travel=travel))
                 states.extend(
-                    self.front(x) for x in np.linspace(self.landing, self.stop, resolution // 3)
+                    self.front(x) for x in np.linspace(self.landing, self.stop, resolution // 3)[1:]
                 )
-                end = states[-1].end
+                travel = states[-1].travel
             else:
-                states.append(self.sliding(end))
-        for u in np.linspace(end, max(1.25 * end, end + 0.25), resolution // 5 + 1)[1:]:
-            states.append(self.sliding(u))
+                states.append(self._slide_at_travel(travel))
+        for u in np.linspace(travel, max(1.25 * travel, travel + 0.25), resolution // 5 + 1)[1:]:
+            states.append(self._slide_at_travel(u))
         return states
 
     def fields(self, point, z):
@@ -302,3 +371,18 @@ class LayeredPullout:
             "axial": self.EA * v,
             "softening": progress,
         }
+
+    def work_density(self, slip):
+        """Forward traction integral per unit surface area (N/mm).
+
+        Includes friction during softening and subsequent positive sliding.
+        This is not all recoverable energy.
+        """
+        elastic = np.minimum(slip, self.d0)
+        soft = np.clip(slip - self.d0, 0, self.df - self.d0)
+        sliding = np.maximum(slip - self.df, 0)
+        return (
+            0.5 * self.k * elastic**2
+            + soft * (self.tau - 0.5 * (self.tau - self.residual) * soft / (self.df - self.d0))
+            + self.residual * sliding
+        )

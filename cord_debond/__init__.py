@@ -2,7 +2,7 @@
 
 from cord_debond.cohesive import BilinearShearCohesive
 from cord_debond.environment import ServiceCondition, make_pullout
-from cord_debond.layered import LayeredPullout, Specimen
+from cord_debond.layered import LayeredPullout, Specimen, TestRig
 from cord_debond.pullout import (
     CordPullout,
     PulloutCurve,
@@ -20,6 +20,7 @@ __all__ = [
     "PulloutCurve",
     "ServiceCondition",
     "Specimen",
+    "TestRig",
     "elastic_end_force",
     "make_pullout",
     "matrix_compliance",

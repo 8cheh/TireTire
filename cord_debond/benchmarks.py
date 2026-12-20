@@ -113,7 +113,105 @@ def tire_comparison(temperature, markers):
         for r in rows
     ]
     return dict(
-        temperature=temperature, rows=rows, linear_mae=_errors(direct)["mae"], **_errors(rows)
+        temperature=temperature,
+        rows=rows,
+        linear_mae=_errors(direct)["mae"],
+        **_errors(rows),
+    )
+
+
+# Fujita et al. (2013), Nippon Steel Technical Report 103, pp. 133–136.
+# Only the black experimental markers for specimen A. Pixel centres relative
+# to the crops documented in MODEL.md. Fig. 9 resolves the low-force portion.
+FUJITA_9 = (
+    (239, 650),
+    (334, 623),
+    (428, 585),
+    (524, 574),
+    (619, 551),
+    (713, 500),
+    (809, 180),
+)
+FUJITA_8 = (
+    (374, 489),
+    (408, 408),
+    (444, 331),
+    (478, 256),
+    (514, 192),
+    (547, 137),
+    (583, 93),
+    (616, 56),
+    (638, 37),
+)
+TENSION = tuple(
+    [(4 * (x - 50) / 950, 50 * (675 - y) / 627) for x, y in FUJITA_9]
+    + [(10 * (x - 63) / 868, 400 * (618 - y) / 594) for x, y in FUJITA_8]
+)
+
+
+def tension_comparison(observations=TENSION):
+    """Compare one, two and three linear segments for the unembedded cord."""
+    strain, force = np.asarray(observations, float).T
+    strain = strain / 100
+    fit = np.zeros(len(strain), dtype=bool)
+    fit[[0, 2, 4, 5, 7, 9, 11, 13, 15]] = True
+    # Fit continuous piecewise linear responses by scanning possible splits
+    # between training observations. No breakpoints come from held-out loads.
+    x, y = strain[fit], force[fit]
+    single = float(x @ y / (x @ x))
+
+    def segmented(segments):
+        best = None
+        for i in range(2, len(x) - 1):
+            k = x[:i] @ y[:i] / (x[:i] @ x[:i])
+            for j in range(i + 2, len(x) - 1) if segments == 3 else [len(x)]:
+                a, b = np.polyfit(x[i:j], y[i:j], 1)
+                if not a > k > 0:
+                    continue
+                first = b / (k - a)
+                if not x[i - 1] <= first <= x[i]:
+                    continue
+                knots, slopes = [first], [k, a]
+                if segments == 3:
+                    c, d = np.polyfit(x[j:], y[j:], 1)
+                    if not 0 < c < a:
+                        continue
+                    second = (d - b) / (a - c)
+                    if not x[j - 1] <= second <= x[j]:
+                        continue
+                    knots.append(second)
+                    slopes.append(c)
+                pred = k * strain
+                for knot, diff in zip(knots, np.diff(slopes), strict=True):
+                    pred += np.maximum(strain - knot, 0) * diff
+                loss = np.sum((pred[fit] - y) ** 2)
+                if best is None or loss < best[0]:
+                    best = (loss, pred, knots, slopes)
+        if best is None:
+            raise ValueError("未找到满足刚度约束的连续折线")
+        return best[1:]
+
+    two, _, _ = segmented(2)
+    three, knots, slopes = segmented(3)
+    rows = [
+        dict(
+            x=float(z * 100),
+            actual=float(f),
+            fit=bool(flag),
+            linear=float(single * z),
+            two=float(t),
+            prediction=float(p),
+        )
+        for z, f, flag, t, p in zip(strain, force, fit, two, three, strict=True)
+    ]
+    return dict(
+        rows=rows,
+        **_errors(rows),
+        slopes=list(map(float, slopes)),
+        knots_pct=[float(100 * v) for v in knots],
+        linear_ea=single,
+        linear_mae=_errors([dict(r, prediction=r["linear"]) for r in rows])["mae"],
+        two_mae=_errors([dict(r, prediction=r["two"]) for r in rows])["mae"],
     )
 
 
@@ -122,6 +220,7 @@ def comparisons():
     tire = [tire_comparison(t, y) for t, y in JIANG_Y.items()]
     return {
         "tire": tire,
+        "tension": tension_comparison(),
         "belt": belt_comparison(),
         "tire_errors": _errors([r for group in tire for r in group["rows"]]),
     }

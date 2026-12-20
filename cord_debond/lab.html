@@ -15,7 +15,7 @@
 </div></header>
 <main class="wrap">
 <section id="lab">
-  <div class="heading"><div><h1>帘线脱粘实验室</h1><p>单根钢帘线 · 轴向位移控制 · 单调加载</p></div>
+  <div class="heading"><div><h1>帘线脱粘实验室</h1><p>单根钢帘线 · 横梁位移控制 · 单调加载</p></div>
     <div class="actions"><button id="pin" disabled>固定对比曲线</button><button id="export" disabled>导出 CSV ↓</button></div>
   </div>
   <div class="layout">
@@ -23,6 +23,7 @@
     <div class="between"><h2>试样与工况</h2><button type="button" class="flat" id="reset">重置</button></div>
     <select id="preset" aria-label="示例工况">
       <option value="demo">基准 · 含黏合胶层</option>
+      <option value="fixture">试验机 · 外露 50 mm</option>
       <option value="bare">直接黏结 · 无额外胶层</option>
       <option value="press">加压 · 摩擦滑移</option>
       <option value="brittle">低断裂能 · 界面突跳</option>
@@ -46,10 +47,11 @@
       <article class="card cut">
         <div class="between"><h2>试样横截面</h2><span class="muted">示意</span></div>
         <div id="section"></div>
-        <h3>抽出端位移分解 · mm</h3>
+        <h3>横梁位移分解 · mm</h3>
         <div class="bar" id="shares"></div><div id="split"></div>
       </article>
     </div>
+    <article class="card rig-info" id="rigInfo"></article>
     <article class="card">
       <div class="between"><h2>沿埋入长度的分布</h2><div class="actions"><button id="profileExport" class="flat" disabled>导出此步 ↓</button>
       <select id="field" aria-label="分布物理量"><option value="traction">界面剪应力 · MPa</option><option value="slip">界面滑移 · mm</option><option value="axial">帘线轴力 · N</option><option value="displacement">帘线位移 · mm</option><option value="softening">软化进度 · 0–1</option></select></div></div>
@@ -58,7 +60,9 @@
       <div class="between read"><span>自由端</span><span id="balance"></span><span>抽出端 →</span></div>
     </article>
     <details class="card"><summary>查看模型参数与适用范围</summary>
-    <div id="properties"></div><p>默认求解器沿完好、软化、滑移三段传递轴力和位移。局部回折时按等功条件选择突跳，整条曲线回折时在同位移处切换分支。图中竖向虚线标注突跳，滑块可分别选取两侧。</p>
+    <div id="properties"></div><p>默认求解器沿完好、软化、滑移三段传递轴力和位移。局部回折时按等功条件选择突跳，整体回折时在相同横梁位移处切换分支。图中竖向虚线标注突跳，滑块可分别选取两侧。</p>
+    <p>外露段按已拉直的弹性帘线处理。外露段 EA 填 0 时沿用埋入段刚度。机架柔度包含夹具，按每千牛的位移填写。外露长度和机架柔度均为 0 时，横梁位移等于抽出端位移。</p>
+    <p>突跳释放量是同一横梁位置上两个状态的功差，已扣除模型中的界面耗功。它不是断裂能，也不提供断裂速度。</p>
     <p>胶层表示可选的黏合胶，化学反应层归入内聚律。模型忽略钢丝扭转、橡胶黏弹性、疲劳和大变形接触缩短。卸载、再加载或回弹路径请使用<a href="/classic">经典求解器</a>。</p></details>
   </div>
   </div>
@@ -68,10 +72,10 @@
   <button id="sampleExport" disabled>导出对照 CSV ↓</button></div>
   <div class="card" id="compare">
     <div class="between"><h2 id="study">载入实测数据…</h2>
-    <select id="dataset" aria-label="对照数据"><option value="30">轮胎 · 30 °C 浸泡</option><option value="60">轮胎 · 60 °C 浸泡</option><option value="90">轮胎 · 90 °C 浸泡</option><option value="belt">输送带 · 不同埋长</option></select></div>
+    <select id="dataset" aria-label="对照数据"><option value="30">轮胎 · 30 °C 浸泡</option><option value="60">轮胎 · 60 °C 浸泡</option><option value="90">轮胎 · 90 °C 浸泡</option><option value="cord">裸帘线 · 拉伸刚度</option><option value="belt">输送带 · 不同埋长</option></select></div>
     <div class="metrics" id="scores"></div>
     <div class="comparison"><div>
-      <div class="legend"><span>模型</span><span class="dot">留出实测</span><span class="ring">标定实测</span></div>
+      <div class="legend"><span id="modelLegend">模型</span><span id="singleLegend" hidden>单刚度</span><span class="dot">留出实测</span><span class="ring">标定实测</span></div>
       <div id="benchmarkPlot" class="plot"></div></div>
       <div id="table"></div>
     </div>
