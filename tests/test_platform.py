@@ -10,6 +10,23 @@ import pytest
 from cord_debond.platform import PlatformHandler, solve_case
 
 
+def test_launcher_opens_the_assigned_local_port(monkeypatch, capsys):
+    import webbrowser
+
+    from cord_debond.platform import main
+
+    opened = []
+    served = []
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    monkeypatch.setattr(
+        ThreadingHTTPServer, "serve_forever", lambda server: served.append(server.server_port)
+    )
+    main(["--port", "0", "--open-browser"])
+    assert len(served) == 1 and 0 < served[0] <= 65535
+    assert opened == [f"http://localhost:{served[0]}"]
+    assert capsys.readouterr().out.strip() == opened[0]
+
+
 def test_pullout_keeps_every_slip_profile_and_the_friction_wake():
     reference = solve_case(25.0, 0.0, 0.0, "pullout")
     np.testing.assert_allclose(
@@ -103,6 +120,8 @@ def test_layer_lab_routes_and_validation():
             for route, word in [
                 ("/", "lab.js"),
                 ("/lab.js", "/api/layers"),
+                ("/relaxation.js", "/api/relaxation"),
+                ("/identify.js", "/api/identify"),
                 ("/lab.css", ".charts"),
                 ("/classic", "/api/solve"),
             ]:
@@ -116,6 +135,15 @@ def test_layer_lab_routes_and_validation():
             last = result["points"][-1]
             assert abs(last["f"] - 361.91147) < 1e-4
             assert abs(last["axial"][-1] - last["f"]) < 1e-8
+            status, data = request("POST", "/api/layers", '{"pressure_mpa":8,"finite":true}')
+            tail = json.loads(data)["points"][-1]
+            assert status == 200 and tail["stage"] == "out" and tail["slip"][-1] is None
+            status, data = request("POST", "/api/relaxation", '{"spectrum":"yang3"}')
+            hold = json.loads(data)
+            assert status == 200 and len(hold["fractions"]) == 3
+            assert hold["points"][-1]["force_N"] < hold["points"][hold["ramp_end"]]["force_N"]
+            for bad in ("[]", '{"hold":NaN}', '{"inputs":null}', '{"ramp":true}'):
+                assert request("POST", "/api/relaxation", bad)[0] == 400
             for payload in ("[]", '{"layer":NaN}', '{"radius":1.2}', '{"layer":null}', "bad"):
                 assert request("POST", "/api/layers", payload)[0] == 400
             assert request("POST", "/api/layers", "", {"Content-Length": "bad"})[0] == 400
@@ -128,6 +156,31 @@ def test_layer_lab_routes_and_validation():
             assert rad["properties"]["radial_enabled"] is True
             assert rad["properties"]["thermal_pressure_mpa"] > 0.0
             assert rad["properties"]["poisson_pressure_peak_mpa"] < 0.0
+
+            # Combined form submissions keep both sets of fields. A radial
+            # experiment must not be silently inverted with the constant-p law.
+            settings = dict(pressure_mpa=8, radial_coupling=1, finite=True,
+                            length=25, free_length=20, support_length=50)
+            status, data = request("POST", "/api/layers", json.dumps(settings))
+            response = json.loads(data)
+            assert status == 200 and response["inputs"]["radial_coupling"] == 1
+            assert response["properties"]["support_c"] > 0
+            tail = [p for p in response["points"] if p["stage"] == "withdrawal"]
+            assert abs(tail[0]["f"] - response["properties"]["slide_force"]) < 1e-9
+            assert response["points"][-1]["stage"] == "out"
+            payload = dict(inputs=response["inputs"], method="tail",
+                           travel=[p["travel"] for p in tail], force=[p["f"] for p in tail])
+            status, data = request("POST", "/api/identify", json.dumps(payload))
+            assert status == 400 and "径向耦合" in json.loads(data)["error"]
+            settings["radial_coupling"] = 0
+            status, data = request("POST", "/api/layers", json.dumps(settings))
+            assert status == 200
+            plain = json.loads(data)
+            tail = [p for p in plain["points"] if p["stage"] == "withdrawal"]
+            payload = dict(inputs=plain["inputs"], method="tail",
+                           travel=[p["travel"] for p in tail], force=[p["f"] for p in tail])
+            status, data = request("POST", "/api/identify", json.dumps(payload))
+            assert status == 200 and abs(json.loads(data)["residual"] - 2.4) < 1e-9
 
             # Separate tire section & belt-edge delamination API (#10)
             status, data = request("POST", "/api/tire_structure", '{"inflation_pressure_mpa":0.85,"delamination_mm":10}')
