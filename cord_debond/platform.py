@@ -36,6 +36,7 @@ from cord_debond.radial import RadialCoupling
 from cord_debond.tire_structure import (
     BeltPackageSpec,
     TireSectionSpec,
+    TubelessTireSection,
     analyze_tire_structure,
 )
 from cord_debond.verify import run_verification
@@ -173,6 +174,7 @@ def tire_structure_case(payload: dict) -> dict:
     skim_h = _get("skim_thickness_mm", 0.8, 0.2, 5.0)
     skim_g = _get("skim_shear_mpa", 2.5, 0.3, 20.0)
     tough = _get("interlaminar_toughness_n_per_mm", 3.5, 0.2, 30.0)
+    friction_mu = _get("friction_mu", 0.30, 0.0, 1.5)
     temp_c = _get("temperature_c", 25.0, 0.0, 150.0)
     rh = _get("relative_humidity", 0.0, 0.0, 1.0)
     delam = _get("delamination_mm", 0.0, 0.0, max(0.0, belt_hw - 1.0))
@@ -187,14 +189,19 @@ def tire_structure_case(payload: dict) -> dict:
         speed_kmh=speed,
         vertical_load_kn=fz_kn,
     )
+    if "interlaminar_pressure_mpa" in payload:
+        p_inter = _get("interlaminar_pressure_mpa", 0.0, 0.0, 5.0)
+    else:
+        p_inter = TubelessTireSection(section_spec).crown_interbelt_pressure_mpa
     belt_spec = BeltPackageSpec(
         belt_half_width_mm=belt_hw,
         cord_angle_deg=angle,
         skim_thickness_mm=skim_h,
         skim_shear_mpa=skim_g,
         interlaminar_toughness_n_per_mm=tough,
+        friction_mu=friction_mu,
     )
-    cond = ServiceCondition(temperature_c=temp_c, pressure_mpa=0.0, relative_humidity=rh)
+    cond = ServiceCondition(temperature_c=temp_c, pressure_mpa=p_inter, relative_humidity=rh)
     return analyze_tire_structure(section_spec, belt_spec, cond, delamination_mm=delam)
 
 

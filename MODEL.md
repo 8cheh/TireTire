@@ -101,7 +101,7 @@ $$
 1. **裸帘线与机架**：多标距拉伸斜率 $\to$ `TestRig.from_gauge_tests` 分离 $EA_g$ 与 $C_f$。
 2. **主体胶模量**：独立单剪/双剪试验测定 $G_m(T)$。
 3. **基准断裂能与摩擦系数**：无压多埋长峰值反求 $G_{II}$；已知法向压力下的完全滑移尾力拟合 $\mu = F_{\text{slide}}/(2\pi r L p)$。
-4. **温湿度敏感系数与留出验证**：由不同温度/湿度峰值拟合衰减率，并**保留独立埋长与温度试样作为留出验证集**，禁止用留出点调参。
+4. **温湿度敏感系数与留出验证**：由不同温度峰值反演断裂能温敏系数 `energy_per_c`（不改变独立的内聚强度温敏系数 `strength_per_c`；如具备独立强度–温度数据可通过 `temperature_strengths` 单独标定），由湿度峰值反演 `humidity_retention`，并**保留独立埋长与温度试样作为留出验证集**，禁止用留出点调参。
 
 ---
 
@@ -116,7 +116,7 @@ $$
   在胎肩处与胎冠横向圆弧满足 $C^1$ 切线连续 $\sin\psi_s = \sqrt{1-(W_b/R_t)^2}$，由此直接给出单根胎体帘线张力 $T_{\text{cord}} = C_\phi / (r_c n_c)$。
 - **胎冠带束区（充气 + 离心平衡）**：
   $$\frac{N_\theta}{r_c} + \frac{N_\phi(r_c)}{R_t} = p_i + \rho_A \frac{v^2}{r_c},$$
-  并将带束周向张力合力 $N_\theta$ 传递给带束层端部脱层模型；同时区分充气内压 $p_i$（约 0.25–0.85 MPa）与接地印痕平均接触压（约 $1.1 p_i$），避免将充气压直接等同于单帘线局部法向压。
+  两层等张力带束层间的胎冠径向均衡法向压力为 $p_{12} = \frac{1}{2}\big(p_i - N_\phi(r_c)/R_t\big)$。该轴对称薄膜平衡仅受充气内压 $p_i$ 与行驶速度 $v$ 驱动；输入项 `vertical_load_kn` 仅用于估算接地印痕面积 $A_{\text{fp}} = F_z / (1.1 p_i)$ 以作量级参照，不进入轴对称断面合力 $N_\phi, N_\theta$。
 
 ### 5.2 $\pm\theta$ 交叉带束层端部周向剪切脱层 (`BeltEdgeDelamination`)
 
@@ -124,7 +124,10 @@ $$
 
 - **控制方程与边界条件**（完好区 $y \in [0, W - a_d]$）：
   $$A_{66}\,u''(y) - \frac{2G_s}{h_s}u(y) = 0,\qquad u(0) = 0,\qquad N_{xy}^{(1)}(W) = A_{16}\varepsilon_x + A_{66}u'(W) = 0.$$
-- **裂尖层间剪应力与能量释放率**（脱层长度 $a_d$、可选裂面摩擦 $\tau_f$、有效驱动 $S_{\text{eff}} = \max(0, |A_{16}\varepsilon_x| - \tau_f a_d)$）：
+- **脱层区有界库仑粘滑平衡**（$y \in (W - a_d, W]$，裂面摩擦限 $\tau_f = \mu p_n$）：
+  - 当 $|A_{16}\varepsilon_x| > \tau_f a_d$ 时，整个脱层段滑移，$\tau_{xz} = -\operatorname{sign}(A_{16}\varepsilon_x)\tau_f$、$N_{xy}(y) = \operatorname{sign}(A_{16}\varepsilon_x)\tau_f(W-y)$，有效驱动 $S_{\text{eff}} = |A_{16}\varepsilon_x| - \tau_f a_d$。
+  - 当 $|A_{16}\varepsilon_x| \le \tau_f a_d$ 时，裂尖被摩擦完全屏蔽（$S_{\text{eff}} = 0$），在 $[0, y_{\text{stick}}]$ 上粘着静止（$u=0, \tau_{xz}=0, N_{xy}=A_{16}\varepsilon_x$），而自由边滑移带 $(y_{\text{stick}}, W]$（长度 $L_{\text{slip}} = |A_{16}\varepsilon_x|/\tau_f \le a_d$）以饱和摩擦 $\tau_{xz} = -\operatorname{sign}(A_{16}\varepsilon_x)\tau_f$ 滑移，使 $N_{xy}$ 在裂尖与粘滑分界均连续且精确满足 $N_{xy}(W)=0$。
+- **裂尖层间剪应力与能量释放率**：
   $$\tau_{\text{tip}} = \alpha S_{\text{eff}}\tanh\!\big(\alpha(W-a_d)\big),\qquad
   G(a_d) = \frac{h_s}{2G_s}\tau_{\text{tip}}^2 = \frac{S_{\text{eff}}^2}{A_{66}}\tanh^2\!\big(\alpha(W-a_d)\big),$$
   其中 $\alpha = \sqrt{2G_s/(h_s A_{66})}$。无摩擦时该式与势能差分 $-\partial\Pi/\partial a_d$ 严格一致（相对差 $<10^{-9}$），并与独立一维有限元位移解吻合（相对误差 $<4\times 10^{-5}$）。

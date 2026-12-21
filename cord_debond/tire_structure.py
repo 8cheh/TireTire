@@ -4,12 +4,14 @@ These models use their own governing equations and boundary conditions and are
 NOT derived from the single-cord pull-out engine:
 
 1. ``TubelessTireSection``: axisymmetric toroidal membrane equilibrium of a
-   radial tubeless tire sidewall and belt package under inflation pressure,
-   centrifugal load, and vertical wheel load (Clark; Gent & Walter; Day & Gehman).
+   radial tubeless tire sidewall and belt package under inflation pressure
+   and centrifugal load (Clark; Gent & Walter; Day & Gehman), plus a
+   footprint-only contact area estimate from vertical load.
 2. ``BeltEdgeDelamination``: crossed ±θ steel belt laminate bonded by inter-belt
    skim rubber under circumferential belt tension, solving the anti-symmetric
    interlaminar circumferential shear-lag field ``A_66 u'' = (2 G_s / h_s) u``
-   with crown symmetry ``u(0) = 0`` and stress-free belt edge ``N_xy(W) = 0``,
+   with crown symmetry ``u(0) = 0`` and stress-free belt edge ``N_xy(W) = 0``
+   (including bounded Coulomb stick-slip equilibrium on delaminated faces),
    plus exact Mode II/III delamination energy release rate ``G(a_d)``
    (Puppo & Evensen 1970; Pipes & Pagano 1970; Ebbott 1996).
 
@@ -34,7 +36,12 @@ from cord_debond.environment import (
 
 @dataclass(frozen=True)
 class TireSectionSpec:
-    """Geometry and operating load for an axisymmetric tubeless radial tire cross-section.
+    """Geometry and operating state for an axisymmetric tubeless radial tire cross-section.
+
+    ``inflation_pressure_mpa`` and ``speed_kmh`` govern the axisymmetric sidewall
+    and crown membrane equilibrium. ``vertical_load_kn`` is a footprint-only input
+    used solely to estimate nominal contact-patch area and does not modify the
+    axisymmetric free-crown membrane resultants ``N_φ`` and ``N_θ``.
 
     Default values represent a typical all-steel radial truck/bus tubeless tire
     (approx. 295/80R22.5).
@@ -76,16 +83,21 @@ class TireSectionSpec:
 class TubelessTireSection:
     """Axisymmetric radial tubeless tire cross-section equilibrium model.
 
-    In the flexible radial sidewall (negligible hoop stiffness ``N_θ ≈ 0``),
-    toroidal membrane equilibrium gives constant meridional force per radian
-    ``r N_φ = C_φ`` and exact meridian tangent angle:
+    Solves the free-rolling axisymmetric membrane equilibrium under inflation
+    pressure ``p_i`` and centrifugal pressure ``p_cf``. In the flexible radial
+    sidewall (negligible hoop stiffness ``N_θ ≈ 0``), toroidal membrane
+    equilibrium gives constant meridional force per radian ``r N_φ = C_φ`` and
+    exact meridian tangent angle:
 
         sin ψ(r) = (r² - r_m²) / (r_s² - r_m²),    C_φ = (p_i / 2)(r_s² - r_m²).
 
     At the belt-reinforced crown (radius ``r_c``, transverse radius ``R_t``),
     outward inflation plus centrifugal pressure ``p_i + p_cf`` is balanced by
     belt hoop resultant ``N_θ / r_c`` and carcass transverse curvature
-    ``N_φ(r_c) / R_t``.
+    ``N_φ(r_c) / R_t``. Radial equilibrium across a two-ply equal-tension belt
+    also gives the crown inter-belt normal pressure ``p_12 = 0.5 (p_i - N_φ/R_t)``.
+    ``vertical_load_kn`` is used strictly for nominal footprint-area estimation
+    and does not alter the axisymmetric membrane equilibrium.
     """
 
     def __init__(self, spec: TireSectionSpec | None = None) -> None:
@@ -138,16 +150,19 @@ class TubelessTireSection:
         self.centrifugal_pressure_mpa = (s.tread_belt_areal_mass_kg_m2 * speed_ms**2 / r_c_m) * 1.0e-6
 
         # Crown hoop equilibrium: N_theta / r_c + N_phi(r_c) / R_t = p_i + p_cf
+        net_inflation_on_belt = (
+            s.inflation_pressure_mpa - self.carcass_n_phi_crown_n_per_mm / s.crown_transverse_radius_mm
+        )
         self.belt_hoop_resultant_n_per_mm = self.outer_radius_mm * (
-            s.inflation_pressure_mpa
-            + self.centrifugal_pressure_mpa
-            - self.carcass_n_phi_crown_n_per_mm / s.crown_transverse_radius_mm
+            net_inflation_on_belt + self.centrifugal_pressure_mpa
         )
         if self.belt_hoop_resultant_n_per_mm <= 0.0:
             raise ValueError("crown membrane equilibrium yields non-positive belt hoop tension")
+        # Inter-belt radial equilibrium pressure between two equal-tension plies at the crown
+        self.crown_interbelt_pressure_mpa = max(0.0, 0.5 * net_inflation_on_belt)
 
-        # Mean footprint contact pressure estimate (for comparing against cord normal stress)
-        # Contact area A ≈ F_z / p_i (for radial tires, footprint mean pressure ≈ 1.05–1.15 p_i)
+        # Footprint-only estimate (does not enter axisymmetric membrane equilibrium above):
+        # mean footprint pressure ≈ 1.10 p_i when loaded, nominal area A ≈ F_z / p_fp.
         self.footprint_contact_pressure_mpa = (
             1.10 * s.inflation_pressure_mpa if s.vertical_load_kn > 0.0 else 0.0
         )
@@ -213,6 +228,7 @@ class TubelessTireSection:
             "carcass_n_phi_crown_n_per_mm": float(self.carcass_n_phi_crown_n_per_mm),
             "carcass_n_phi_bead_n_per_mm": float(self.carcass_n_phi_bead_n_per_mm),
             "belt_hoop_resultant_n_per_mm": float(self.belt_hoop_resultant_n_per_mm),
+            "crown_interbelt_pressure_mpa": float(self.crown_interbelt_pressure_mpa),
             "footprint_contact_pressure_mpa": float(self.footprint_contact_pressure_mpa),
             "footprint_area_mm2": float(self.footprint_area_mm2),
             "max_equilibrium_residual_n": float(np.max(np.abs(prof["equilibrium_residual_n"]))),
@@ -329,13 +345,56 @@ class BeltEdgeDelamination:
         scissored = (delamination_mm + math.tanh(self.alpha * bonded) / self.alpha) / self.W
         return float(2.0 * (self.A11 - (self.A16**2 / self.A66) * scissored))
 
+    def hoop_resultant_from_strain(
+        self, strain_x: float, delamination_mm: float = 0.0
+    ) -> float:
+        """Mean circumferential belt resultant ``N_θ = (2/W) ∫_0^W (A_11 ε_x + A_16 u') dy`` (N/mm)."""
+        if not 0.0 <= delamination_mm <= self.W:
+            raise ValueError("delamination_mm must lie in [0, belt_half_width_mm]")
+        bonded = self.W - delamination_mm
+        raw = abs(self.A16 * strain_x)
+        r = abs(self.A16)
+        sgn_eps = 1.0 if strain_x >= 0.0 else -1.0
+        if self.tau_f > 0.0 and delamination_mm > 0.0 and raw <= self.tau_f * delamination_mm:
+            u_w_mag = (raw**2) / (2.0 * self.tau_f * self.A66)
+        else:
+            s_eff = max(0.0, raw - self.tau_f * delamination_mm)
+            u_w_mag = (
+                (s_eff / self.alpha) * math.tanh(self.alpha * bonded)
+                + raw * delamination_mm
+                - 0.5 * self.tau_f * delamination_mm**2
+            ) / self.A66
+        return float(sgn_eps * (2.0 * self.A11 * abs(strain_x) - (2.0 * r / self.W) * u_w_mag))
+
     def strain_from_hoop_resultant(
         self, hoop_resultant_n_per_mm: float, delamination_mm: float = 0.0
     ) -> float:
         """Circumferential belt strain ``ε_x`` produced by belt hoop resultant ``N_θ`` (N/mm)."""
         if hoop_resultant_n_per_mm < 0.0:
             raise ValueError("hoop_resultant_n_per_mm must be non-negative")
-        return float(hoop_resultant_n_per_mm / self.effective_hoop_stiffness(delamination_mm))
+        if not 0.0 <= delamination_mm <= self.W:
+            raise ValueError("delamination_mm must lie in [0, belt_half_width_mm]")
+        r = abs(self.A16)
+        if hoop_resultant_n_per_mm == 0.0:
+            return 0.0
+        if self.tau_f <= 0.0 or delamination_mm <= 0.0 or r <= 1.0e-15:
+            return float(hoop_resultant_n_per_mm / self.effective_hoop_stiffness(delamination_mm))
+        # Threshold hoop resultant where edge slip reaches the crack tip (|A16| eps = tau_f * a_d)
+        eps_slip = (self.tau_f * delamination_mm) / r
+        n_slip = self.hoop_resultant_from_strain(eps_slip, delamination_mm)
+        if hoop_resultant_n_per_mm <= n_slip:
+            # Partial stick-slip regime: N_theta = 2 A11 eps - q eps^2
+            q = (r**3) / (self.W * self.tau_f * self.A66)
+            disc = max(0.0, self.A11**2 - q * hoop_resultant_n_per_mm)
+            return float(hoop_resultant_n_per_mm / (self.A11 + math.sqrt(disc)))
+        # Full delaminated-zone slip regime: linear in eps_x with friction offset
+        bonded = self.W - delamination_mm
+        offset = (
+            (2.0 * r * self.tau_f * delamination_mm)
+            / (self.W * self.A66)
+            * (math.tanh(self.alpha * bonded) / self.alpha + 0.5 * delamination_mm)
+        )
+        return float((hoop_resultant_n_per_mm - offset) / self.effective_hoop_stiffness(delamination_mm))
 
     def fields(
         self,
@@ -366,19 +425,23 @@ class BeltEdgeDelamination:
         tau_bonded = (2.0 * self.G_s / self.h_s) * u_bonded
         nxy_bonded = raw_drive + self.A66 * up_bonded
 
-        # Delaminated edge zone (bonded, W]: N_xy(y) = sign * tau_f * (W - y) (zero at W)
-        # => u'(y) = (sign * tau_f * (W - y) - raw_drive) / A_66
-        u_tip = -sign * (s_eff / (self.alpha * self.A66)) * math.tanh(self.alpha * bonded)
-        dx = np.maximum(pos - bonded, 0.0)
-        # Integrate u'(y) from bonded to pos:
-        # integral_0^dx (sign * tau_f * (delam - s) - raw_drive) ds
-        # = sign * tau_f * (delam * dx - 0.5 * dx^2) - raw_drive * dx
-        if abs(raw_drive) <= self.tau_f * delamination_mm and delamination_mm > 0.0:
-            # Friction completely locks the delaminated zone
-            u_delam = np.full_like(pos, u_tip)
-            nxy_delam = np.zeros_like(pos)
-            tau_delam = np.zeros_like(pos)
+        # Delaminated edge zone (bonded, W] satisfying dN_xy/dy = tau_xz, |tau_xz| <= tau_f,
+        # continuity of u and N_xy at y = bonded, and stress-free belt edge N_xy(W) = 0.
+        if abs(raw_drive) <= self.tau_f * delamination_mm and delamination_mm > 0.0 and self.tau_f > 0.0:
+            # Friction shields the crack tip (s_eff = 0, u = 0, N_xy = raw_drive, tau_xz = 0
+            # on [0, y_stick]) while a free-edge slip band (y_stick, W] of length
+            # L_slip = |raw_drive| / tau_f <= a_d slides at |tau_xz| = tau_f to bring N_xy(W) = 0.
+            l_slip = abs(raw_drive) / self.tau_f
+            y_stick = self.W - l_slip
+            in_slip = pos > y_stick
+            s_slip = np.maximum(pos - y_stick, 0.0)
+            u_delam = np.where(in_slip, -sign * (self.tau_f * s_slip**2) / (2.0 * self.A66), 0.0)
+            nxy_delam = np.where(in_slip, sign * self.tau_f * (self.W - pos), raw_drive)
+            tau_delam = np.where(in_slip, -sign * self.tau_f, 0.0)
         else:
+            y_stick = bonded
+            u_tip = -sign * (s_eff / (self.alpha * self.A66)) * math.tanh(self.alpha * bonded)
+            dx = np.maximum(pos - bonded, 0.0)
             u_delam = u_tip + (
                 sign * self.tau_f * (delamination_mm * dx - 0.5 * dx**2) - raw_drive * dx
             ) / self.A66
@@ -400,6 +463,8 @@ class BeltEdgeDelamination:
             "interlaminar_shear_mpa": tau_xz,
             "inplane_shear_n_per_mm": n_xy,
             "bonded_width_mm": float(bonded),
+            "stick_position_mm": float(y_stick),
+            "interlaminar_friction_mpa": float(self.tau_f),
             "peak_interlaminar_shear_mpa": tau_tip,
             "energy_release_rate_n_per_mm": g_tip,
         }
@@ -447,8 +512,8 @@ class BeltEdgeDelamination:
         peak_tau = np.empty(n_points)
         stiffness = np.empty(n_points)
         for i, a_d in enumerate(cracks):
-            k_eff = self.effective_hoop_stiffness(float(a_d))
-            eps_x = hoop_resultant_n_per_mm / k_eff
+            eps_x = self.strain_from_hoop_resultant(hoop_resultant_n_per_mm, float(a_d))
+            k_eff = hoop_resultant_n_per_mm / eps_x if eps_x > 0.0 else self.effective_hoop_stiffness(float(a_d))
             f = self.fields(eps_x, float(a_d), np.array([self.W - float(a_d)]))
             stiffness[i] = k_eff
             strains[i] = eps_x
@@ -475,12 +540,21 @@ def analyze_tire_structure(
     condition: ServiceCondition | None = None,
     delamination_mm: float = 0.0,
 ) -> dict:
-    """Coupled structural workflow: tubeless cross-section equilibrium -> belt-edge delamination."""
+    """Coupled structural workflow: tubeless cross-section equilibrium -> belt-edge delamination.
+
+    When ``condition`` is omitted, interlaminar normal pressure defaults to the
+    section's crown inter-belt equilibrium pressure ``crown_interbelt_pressure_mpa``.
+    """
     section = TubelessTireSection(section_spec)
     belt_s = belt_spec
     if belt_s is None:
         belt_s = BeltPackageSpec(belt_half_width_mm=section.spec.belt_half_width_mm)
-    belt = BeltEdgeDelamination(belt_s, condition)
+    cond = (
+        ServiceCondition(pressure_mpa=section.crown_interbelt_pressure_mpa)
+        if condition is None
+        else condition
+    )
+    belt = BeltEdgeDelamination(belt_s, cond)
     hoop_n = section.belt_hoop_resultant_n_per_mm
     eps_x = belt.strain_from_hoop_resultant(hoop_n, delamination_mm)
     prof = section.profile()
@@ -502,6 +576,9 @@ def analyze_tire_structure(
             "decay_length_mm": float(belt.decay_length_mm),
             "skim_shear_mpa": float(belt.G_s),
             "toughness_n_per_mm": float(belt.G_c),
+            "interlaminar_pressure_mpa": float(belt.condition.pressure_mpa),
+            "interlaminar_friction_mpa": float(belt.tau_f),
+            "stick_position_mm": float(edge_fields["stick_position_mm"]),
             "hoop_strain": float(eps_x),
             "delamination_mm": float(delamination_mm),
             "peak_interlaminar_shear_mpa": float(edge_fields["peak_interlaminar_shear_mpa"]),

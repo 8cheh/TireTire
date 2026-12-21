@@ -299,6 +299,25 @@ def run_verification() -> dict:
     u_fem = np.r_[0.0, np.linalg.solve(k_fem[1:, 1:], rhs[1:])]
     u_ana = belt.fields(eps_x, a_d, y)["ply_slip_mm"]
     rel_fem = float(np.max(np.abs(u_fem - u_ana)) / np.max(np.abs(u_ana)))
+    # Also verify bounded Coulomb stick-slip equilibrium when friction locks the crack tip
+    belt_locked = BeltEdgeDelamination(condition=ServiceCondition(25.0, 4.0, 0.0))
+    f_lock0 = belt_locked.fields(0.002, 40.0, np.array([0.0, belt_locked.W - 40.0, belt_locked.W]))
+    y_st = float(f_lock0["stick_position_mm"])
+    y_l = np.linspace(0.0, y_st, 41)
+    y_r = np.linspace(y_st + 1.0e-9, belt_locked.W, 41)
+    fl = belt_locked.fields(0.002, 40.0, y_l)
+    fr = belt_locked.fields(0.002, 40.0, y_r)
+    lock_jump = (
+        abs(float(fr["inplane_shear_n_per_mm"][-1]))
+        + abs(float(fl["inplane_shear_n_per_mm"][-1]) - float(fr["inplane_shear_n_per_mm"][0]))
+        + abs(
+            (
+                float(np.trapezoid(fl["interlaminar_shear_mpa"], y_l))
+                + float(np.trapezoid(fr["interlaminar_shear_mpa"], y_r))
+            )
+            - (float(fr["inplane_shear_n_per_mm"][-1]) - float(fl["inplane_shear_n_per_mm"][0]))
+        )
+    )
     checks.append(
         CheckResult(
             id="V9_belt_edge_j_and_fem",
@@ -308,7 +327,7 @@ def run_verification() -> dict:
             value=rel_fem,
             tolerance=2.0e-4,
             unit="ratio",
-            passed=rel_fem < 2.0e-4 and rel_g < 1.0e-8,
+            passed=rel_fem < 2.0e-4 and rel_g < 1.0e-8 and lock_jump < 1.0e-6,
             note=f"G vs -dΠ/da 差 {rel_g:.2e}; 边缘剪应力 {belt.fields(eps_x, a_d)['peak_interlaminar_shear_mpa']:.2f} MPa",
         )
     )

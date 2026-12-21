@@ -231,9 +231,12 @@ def calibrate_compound(
     stiffness_mpa_per_mm: float = REFERENCE_STIFFNESS,
     peak_traction_mpa: float = REFERENCE_PEAK,
     reference_temperature_c: float = REFERENCE_TEMPERATURE_C,
+    strength_per_c: float = STRENGTH_PER_C,
+    stiffness_per_c: float = STIFFNESS_PER_C,
     peak_forces_by_length: Sequence[tuple[float, float]] = (),
     sliding_forces_by_pressure: Sequence[tuple[float, float, float]] = (),
     temperature_peaks: Sequence[tuple[float, float, float]] = (),
+    temperature_strengths: Sequence[tuple[float, float]] = (),
     humidity_peaks: Sequence[tuple[float, float, float]] = (),
 ) -> tuple[CompoundParameters, dict[str, float]]:
     """Calibrate interface fracture energy, friction, and environmental sensitivities from test data.
@@ -243,7 +246,10 @@ def calibrate_compound(
     - ``sliding_forces_by_pressure``: ``(pressure_mpa, sliding_force_n, length_mm)`` triples.
       Fits ``μ`` by least squares against ``F = 2πr L μ p``.
     - ``temperature_peaks``: ``(temperature_c, peak_force_n, length_mm)`` triples at dry/zero pressure.
-      Fits ``energy_per_c`` by log-linear regression on ``G(T) / G_ref``.
+      Fits ``energy_per_c`` by log-linear regression on ``G(T) / G_ref`` without altering ``strength_per_c``.
+    - ``temperature_strengths``: optional ``(temperature_c, peak_traction_mpa)`` pairs at dry/zero pressure.
+      Independently fits ``strength_per_c`` by log-linear regression on ``τ_peak(T) / peak_traction_mpa``.
+      When omitted, ``strength_per_c`` is preserved at its supplied/default value.
     - ``humidity_peaks``: ``(relative_humidity, peak_force_n, length_mm)`` triples at ref T/zero pressure.
       Fits ``humidity_retention`` by least squares on ``G(RH) / G_ref``.
     """
@@ -287,9 +293,9 @@ def calibrate_compound(
             if abs(dt) < 1e-9:
                 continue
             ea_t = ea * max(0.5, 1.0 - CORD_MODULUS_PER_C * dt)
-            shear_t = rubber_shear_mpa * math.exp(-STIFFNESS_PER_C * dt)
+            shear_t = rubber_shear_mpa * math.exp(-stiffness_per_c * dt)
             c_t = matrix_compliance(radius_mm, outer_radius_mm, shear_t)
-            k_t = stiffness_mpa_per_mm * math.exp(-STIFFNESS_PER_C * dt)
+            k_t = stiffness_mpa_per_mm * math.exp(-stiffness_per_c * dt)
             beta_t = math.sqrt(perimeter * (k_t / (1.0 + c_t * k_t)) / ea_t)
             g_t = (float(force_n) / math.tanh(beta_t * float(length_mm))) ** 2 / (2.0 * ea_t * perimeter)
             if g_t <= 0.0:
@@ -300,6 +306,23 @@ def calibrate_compound(
             dt_arr = np.asarray(dts, dtype=float)
             lr_arr = np.asarray(log_ratios, dtype=float)
             energy_per_c = float((dt_arr @ lr_arr) / (dt_arr @ dt_arr))
+
+    fitted_strength_per_c = float(strength_per_c)
+    if temperature_strengths:
+        s_dts = []
+        s_log_ratios = []
+        for temp_c, traction_mpa in temperature_strengths:
+            if float(traction_mpa) <= 0.0:
+                raise ValueError("temperature peak traction must be positive")
+            dt = float(temp_c) - reference_temperature_c
+            if abs(dt) < 1e-9:
+                continue
+            s_dts.append(dt)
+            s_log_ratios.append(-math.log(float(traction_mpa) / peak_traction_mpa))
+        if s_dts:
+            dt_arr = np.asarray(s_dts, dtype=float)
+            lr_arr = np.asarray(s_log_ratios, dtype=float)
+            fitted_strength_per_c = float((dt_arr @ lr_arr) / (dt_arr @ dt_arr))
 
     humidity_retention = HUMIDITY_RETENTION
     if humidity_peaks:
@@ -342,9 +365,9 @@ def calibrate_compound(
         peak_traction_mpa=peak_traction_mpa,
         fracture_energy_n_per_mm=energy,
         friction_coefficient=mu,
-        strength_per_c=energy_per_c,
+        strength_per_c=fitted_strength_per_c,
         energy_per_c=energy_per_c,
-        stiffness_per_c=STIFFNESS_PER_C,
+        stiffness_per_c=float(stiffness_per_c),
         humidity_retention=humidity_retention,
     )
     report = {
@@ -354,6 +377,7 @@ def calibrate_compound(
         "fitted_energy_n_per_mm": energy,
         "fitted_mu": mu,
         "fitted_energy_per_c": energy_per_c,
+        "fitted_strength_per_c": fitted_strength_per_c,
         "fitted_humidity_retention": humidity_retention,
     }
     return params, report

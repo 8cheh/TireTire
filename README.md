@@ -109,7 +109,7 @@ compound, report = calibrate_compound(
 
 ## 整胎断面与带束脱层
 
-整胎断面平衡与带束层端部周向剪切脱层采用完全独立的几何、本构与边界条件，不从单根帘线抽出解直接外推：
+整胎断面平衡与带束层端部周向剪切脱层采用完全独立的几何、本构与边界条件，不从单根帘线抽出解直接外推。其中轴对称断面薄膜平衡由充气内压与离心载荷控制（`vertical_load_kn` 仅用于估算接地印痕面积，不改变轴对称断面合力）；脱层裂面在法向压 `interlaminar_pressure_mpa`（API 省略时默认取胎冠双带束均衡法向压）下按有界库仑粘滑平衡求解：
 
 ```python
 from cord_debond import analyze_tire_structure
@@ -160,10 +160,18 @@ for pressure in (0, 2, 8):
 
 在仓库根目录运行 `python -m cord_debond.export_curves` 可重新生成 [`results/index.html`](results/index.html) 及全部 CSV/SVG。
 
-## 运行测试
+## 运行测试与重生成 PDF 手册
 
 ```bash
-python -m pip install pytest
+python -m pip install -e ".[dev]"
 python -m pytest -q
 python -m cord_debond.verify
+```
+
+如需从源码重新生成图文版 PDF 手册 [docs/TireTire_Physical_Model_and_Verification.pdf](docs/TireTire_Physical_Model_and_Verification.pdf)（核心求解器与 Web 服务本身不依赖 Playwright）：
+
+```bash
+python -m pip install -e ".[pdf]"
+python -m playwright install chromium
+python scripts/build_model_pdf.py
 ```

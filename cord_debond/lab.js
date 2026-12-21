@@ -287,9 +287,10 @@ const tireGroups = [
     ["aspect_ratio","扁平比",0.80], ["belt_half_width_mm","带束半宽 W · mm",115],
     ["crown_transverse_radius_mm","胎冠横向曲率半径 · mm",340],
     ["inflation_pressure_mpa","充气内压 · MPa",0.85], ["speed_kmh","行驶速度 · km/h",80],
-    ["vertical_load_kn","垂向载荷 · kN",30]],
+    ["vertical_load_kn","垂向载荷 · kN（仅印痕估算）",30]],
   ["带束层与层间胶", ["cord_angle_deg","带束帘线角 ±θ · °",20], ["skim_thickness_mm","层间胶厚 hs · mm",0.8],
     ["skim_shear_mpa","层间胶模量 Gs · MPa",2.5], ["interlaminar_toughness_n_per_mm","层间韧性 Gc · N/mm",3.5],
+    ["interlaminar_pressure_mpa","层间法向压力 pn · MPa",0.31], ["friction_mu","裂面摩擦系数 μ",0.30],
     ["delamination_mm","端部脱层长度 a · mm",0], ["temperature_c","温度 · °C",25],
     ["relative_humidity","相对湿度 · 0–1",0]]
 ];
@@ -299,8 +300,8 @@ const tirePresets = {
   pcr: {rim_radius_mm:203.2, section_width_mm:205, aspect_ratio:0.55, belt_half_width_mm:80,
     crown_transverse_radius_mm:260, inflation_pressure_mpa:0.25, speed_kmh:120, vertical_load_kn:5,
     cord_angle_deg:22, skim_thickness_mm:0.6, skim_shear_mpa:2.0, interlaminar_toughness_n_per_mm:2.5,
-    delamination_mm:0, temperature_c:25, relative_humidity:0},
-  tbr_hot: {temperature_c:85, relative_humidity:0.7, delamination_mm:15, speed_kmh:100}
+    interlaminar_pressure_mpa:0.09, friction_mu:0.30, delamination_mm:0, temperature_c:25, relative_humidity:0},
+  tbr_hot: {temperature_c:85, relative_humidity:0.7, delamination_mm:15, speed_kmh:100, interlaminar_pressure_mpa:0.85}
 };
 $("tireParameters").innerHTML = tireGroups.map(([name, ...items]) =>
   `<details open><summary>${name}</summary>` +
@@ -363,11 +364,14 @@ function renderTire(){
   $("tireProperties").innerHTML = rows([
     ["胎体冠部经向合力 Nφ", fmt(s.carcass_n_phi_crown_n_per_mm, 2)+" N/mm"],
     ["胎体胎圈经向合力 Nφ", fmt(s.carcass_n_phi_bead_n_per_mm, 2)+" N/mm"],
+    ["胎冠层间平衡法向压", fmt(s.crown_interbelt_pressure_mpa, 3)+" MPa"],
     ["断面平衡残差", s.max_equilibrium_residual_n.toExponential(1)+" N"],
-    ["接地印痕估计面积", fmt(s.footprint_area_mm2, 0)+" mm²"],
+    ["接地印痕估算面积（仅由 Fz）", fmt(s.footprint_area_mm2, 0)+" mm²"],
     ["单层带束 A11 / A66", `${fmt(b.A11_n_per_mm, 0)} / ${fmt(b.A66_n_per_mm, 0)} N/mm`],
     ["拉剪耦合刚度 A16", fmt(b.A16_n_per_mm, 0)+" N/mm"],
     ["当前层间胶 Gs", fmt(b.skim_shear_mpa, 3)+" MPa"],
+    ["裂面法向压 / 摩擦 τf", `${fmt(b.interlaminar_pressure_mpa, 2)} MPa / ${fmt(b.interlaminar_friction_mpa, 3)} MPa`],
+    ["脱层粘滑分界 y_stick", fmt(b.stick_position_mm, 2)+" mm"],
     ["起裂临界周向应变", fmt(100*b.critical_strain_onset, 3)+" %"]
   ]);
 }

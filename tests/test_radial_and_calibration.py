@@ -9,10 +9,12 @@ from cord_debond.environment import (
     EMBEDDED_LENGTH,
     ILLUSTRATIVE_COMPOUND,
     MATRIX_OUTER_RADIUS_MM,
+    STRENGTH_PER_C,
     ServiceCondition,
     calibrate_compound,
     cord_modulus,
     effective_interface_pressure,
+    interface_at,
     make_pullout,
     rubber_shear_modulus,
 )
@@ -180,6 +182,32 @@ def test_compound_calibration_recovers_known_parameters():
     assert comp.fracture_energy_n_per_mm == pytest.approx(true_g, rel=1e-6)
     assert comp.friction_coefficient == pytest.approx(true_mu, rel=1e-6)
     assert comp.energy_per_c == pytest.approx(true_epc, rel=1e-6)
+    # Without temperature_strengths, strength_per_c must remain decoupled from energy_per_c
+    assert comp.strength_per_c == pytest.approx(STRENGTH_PER_C, rel=1e-12)
+    assert comp.strength_per_c != pytest.approx(comp.energy_per_c)
+    law_hot = interface_at(ServiceCondition(100.0, 0.0, 0.0), compound=comp)
+    assert law_hot.excess_peak == pytest.approx(
+        comp.peak_traction_mpa * math.exp(-STRENGTH_PER_C * 75.0), rel=1e-12
+    )
     assert comp.humidity_retention == pytest.approx(true_hr, rel=1e-3)
     assert report["peak_mae_n"] < 1e-6
     assert report["slide_mae_n"] < 1e-6
+
+    # Supplying temperature_strengths independently recovers strength_per_c without altering energy_per_c
+    true_spc = 0.015
+    temp_strengths = [(T, comp.peak_traction_mpa * math.exp(-true_spc * (T - 25.0))) for T in (60.0, 100.0)]
+    comp_s, report_s = calibrate_compound(
+        name="Synthetic NR-BR With Strength Data",
+        source="unit test synthetic strength data",
+        radius_mm=r,
+        outer_radius_mm=R,
+        steel_e_mpa=es,
+        rubber_shear_mpa=gm,
+        stiffness_mpa_per_mm=k0,
+        peak_forces_by_length=peaks_L,
+        temperature_peaks=temp_peaks,
+        temperature_strengths=temp_strengths,
+    )
+    assert comp_s.energy_per_c == pytest.approx(true_epc, rel=1e-6)
+    assert comp_s.strength_per_c == pytest.approx(true_spc, rel=1e-12)
+    assert report_s["fitted_strength_per_c"] == pytest.approx(true_spc, rel=1e-12)

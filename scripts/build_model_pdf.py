@@ -3,22 +3,30 @@
 Uses live numbers from ``cord_debond.verify.run_verification()`` and
 ``cord_debond.benchmarks.comparisons()`` plus clean inline vector SVG diagrams,
 rendered offline via Playwright Chromium to ``docs/TireTire_Physical_Model_and_Verification.pdf``.
+
+Reproducible setup from a clean checkout::
+
+    python -m pip install -e ".[pdf]"
+    python -m playwright install chromium
+    python scripts/build_model_pdf.py
 """
 
 from __future__ import annotations
 
 import html
 import math
+import sys
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from cord_debond.environment import ServiceCondition, effective_interface_pressure
 from cord_debond.radial import RadialCoupling
 from cord_debond.tire_structure import analyze_tire_structure
 from cord_debond.verify import run_verification
 
-ROOT = Path(__file__).resolve().parents[1]
 OUT_PDF = ROOT / "docs" / "TireTire_Physical_Model_and_Verification.pdf"
 
 
@@ -479,8 +487,8 @@ def build_html() -> str:
 <p>整胎断面与带束层端部脱层无法从单根帘线抽出解推出，因而在 <code>cord_debond/tire_structure.py</code> 中采用完全独立的控制方程与边界条件建模：</p>
 {_svg_tire_and_belt(ts)}
 <ul>
-  <li><b>真空胎轴对称断面膜平衡</b>（<code>TubelessTireSection</code>）：胎侧忽略环向刚度，满足 <i>r N<sub>φ</sub></i> = <i>C<sub>φ</sub></i> = const 与 <i>r N<sub>φ</sub></i> sin<i>ψ</i> = (<i>p<sub>i</sub></i>/2)(<i>r</i>² − <i>r<sub>m</sub></i>²)，在胎肩处与冠部圆弧保持 <i>C</i>¹ 切线连续；冠部由 <i>N<sub>θ</sub></i>/<i>r<sub>c</sub></i> + <i>N<sub>φ</sub></i>/<i>R<sub>t</sub></i> = <i>p<sub>i</sub></i> + <i>ρ<sub>A</sub>v</i>²/<i>r<sub>c</sub></i> 计算带束周向张力 <i>N<sub>θ</sub></i>，并区分充气内压（0.25–0.85 MPa）与接地压（约 1.1 <i>p<sub>i</sub></i>）。</li>
-  <li><b>±<i>θ</i> 交叉带束层端部周向剪切脱层</b>（<code>BeltEdgeDelamination</code>）：由层合板理论求单层刚度 <i>A</i><sub>11</sub>, <i>A</i><sub>66</sub>, ±<i>A</i><sub>16</sub>；反对称周向滑移 2<i>u</i>(<i>y</i>) 在完好区满足 <i>A</i><sub>66</sub><i>u</i>'' = (2<i>G<sub>s</sub></i>/<i>h<sub>s</sub></i>)<i>u</i>，边界条件为中心对称 <i>u</i>(0)=0、带束边缘自由 <i>N<sub>xy</sub></i>(<i>W</i>)=0。裂尖能量释放率 <i>G</i>(<i>a</i>) = (<i>S</i><sub>eff</sub>²/<i>A</i><sub>66</sub>) tanh²[<i>α</i>(<i>W</i>−<i>a</i>)] 精确等于局部胶层剪切应变能密度与势能释放率 −∂Π/∂<i>a</i>。</li>
+  <li><b>真空胎轴对称断面膜平衡</b>（<code>TubelessTireSection</code>）：胎侧忽略环向刚度，在充气内压与离心载荷下满足 <i>r N<sub>φ</sub></i> = <i>C<sub>φ</sub></i> = const 与 <i>r N<sub>φ</sub></i> sin<i>ψ</i> = (<i>p<sub>i</sub></i>/2)(<i>r</i>² − <i>r<sub>m</sub></i>²)，在胎肩处与冠部圆弧保持 <i>C</i>¹ 切线连续；冠部由 <i>N<sub>θ</sub></i>/<i>r<sub>c</sub></i> + <i>N<sub>φ</sub></i>/<i>R<sub>t</sub></i> = <i>p<sub>i</sub></i> + <i>ρ<sub>A</sub>v</i>²/<i>r<sub>c</sub></i> 计算带束周向张力 <i>N<sub>θ</sub></i> 与两层带束间均衡法向压 <i>p</i><sub>12</sub>（垂向载荷 <i>F<sub>z</sub></i> 仅作印痕面积估算，不进入轴对称膜平衡）。</li>
+  <li><b>±<i>θ</i> 交叉带束层端部周向剪切脱层</b>（<code>BeltEdgeDelamination</code>）：由层合板理论求单层刚度 <i>A</i><sub>11</sub>, <i>A</i><sub>66</sub>, ±<i>A</i><sub>16</sub>；反对称周向滑移 2<i>u</i>(<i>y</i>) 在完好区满足 <i>A</i><sub>66</sub><i>u</i>'' = (2<i>G<sub>s</sub></i>/<i>h<sub>s</sub></i>)<i>u</i>，中心对称 <i>u</i>(0)=0、带束自由边 <i>N<sub>xy</sub></i>(<i>W</i>)=0；脱层裂面在法向压 <i>p<sub>n</sub></i> 下按有界库仑粘滑平衡求解（|<i>τ<sub>xz</sub></i>| ≤ <i>μp<sub>n</sub></i>，裂尖与粘滑分界 <i>N<sub>xy</sub></i> 连续），裂尖能量释放率 <i>G</i>(<i>a</i>) = (<i>S</i><sub>eff</sub>²/<i>A</i><sub>66</sub>) tanh²[<i>α</i>(<i>W</i>−<i>a</i>)] 精确匹配 −∂Π/∂<i>a</i>。</li>
 </ul>
 
 <div class="page-break"></div>
@@ -523,10 +531,26 @@ def build_html() -> str:
 
 
 def main() -> None:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise SystemExit(
+            "Playwright is required to rebuild the PDF manual.\n"
+            "Install the optional PDF dependencies and Chromium browser with:\n"
+            '  python -m pip install -e ".[pdf]"\n'
+            "  python -m playwright install chromium"
+        ) from exc
+
     OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
     html_text = build_html()
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        try:
+            browser = p.chromium.launch()
+        except Exception as exc:
+            raise SystemExit(
+                "Playwright Chromium browser is not installed or failed to launch.\n"
+                "Run `python -m playwright install chromium` and retry."
+            ) from exc
         page = browser.new_page()
         page.set_content(html_text, wait_until="load")
         page.pdf(

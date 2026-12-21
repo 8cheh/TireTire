@@ -134,7 +134,27 @@ def test_layer_lab_routes_and_validation():
             ts = json.loads(data)
             assert status == 200
             assert ts["section"]["summary"]["max_equilibrium_residual_n"] < 1e-8
+            assert ts["belt_edge"]["interlaminar_pressure_mpa"] > 0.0
+            assert ts["belt_edge"]["interlaminar_friction_mpa"] > 0.0
             assert ts["belt_edge"]["energy_release_rate_n_per_mm"] > 0.0
+
+            # Explicit interlaminar pressure controls delaminated-face friction via API
+            status0, data0 = request(
+                "POST",
+                "/api/tire_structure",
+                '{"inflation_pressure_mpa":0.85,"delamination_mm":15,"interlaminar_pressure_mpa":0.0}',
+            )
+            status1, data1 = request(
+                "POST",
+                "/api/tire_structure",
+                '{"inflation_pressure_mpa":0.85,"delamination_mm":15,"interlaminar_pressure_mpa":1.2}',
+            )
+            assert status0 == 200 and status1 == 200
+            ts0, ts1 = json.loads(data0), json.loads(data1)
+            assert ts0["belt_edge"]["interlaminar_friction_mpa"] == 0.0
+            assert ts1["belt_edge"]["interlaminar_friction_mpa"] > 0.0
+            assert ts1["belt_edge"]["energy_release_rate_n_per_mm"] < ts0["belt_edge"]["energy_release_rate_n_per_mm"]
+            assert request("POST", "/api/tire_structure", '{"interlaminar_pressure_mpa":-0.5}')[0] == 400
 
             # Verification audit endpoint (#4)
             status, data = request("GET", "/api/verify")

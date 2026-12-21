@@ -99,11 +99,71 @@ def test_belt_edge_environment_and_friction_effects():
     assert clamped.energy_release_rate(0.008, 25.0) < dry.energy_release_rate(0.008, 25.0)
 
 
+def test_belt_edge_friction_locked_zone_preserves_continuity_and_equilibrium():
+    """Verify exact Coulomb stick-slip equilibrium when |A16 * eps_x| <= tau_f * a_d."""
+    belt = BeltEdgeDelamination(condition=ServiceCondition(25.0, 4.0, 0.0))
+    a_d = 40.0
+    eps_x = 0.002
+    raw_drive = belt.A16 * eps_x
+    assert 0.0 < abs(raw_drive) < belt.tau_f * a_d
+
+    bonded = belt.W - a_d
+    y_stick = belt.W - abs(raw_drive) / belt.tau_f
+    assert bonded < y_stick < belt.W
+
+    # Sample tightly across crack tip and stick-slip boundary
+    eps_y = 1e-6
+    y_probe = np.array([0.0, bonded - eps_y, bonded, bonded + eps_y, y_stick - eps_y, y_stick, y_stick + eps_y, belt.W])
+    probe = belt.fields(eps_x, a_d, y_probe)
+
+    # Zero slip & continuous N_xy across crack tip and stick boundary; N_xy(W) == 0
+    assert probe["ply_slip_mm"][0] == pytest.approx(0.0, abs=1e-12)
+    assert probe["inplane_shear_n_per_mm"][2] == pytest.approx(raw_drive, rel=1e-12)
+    assert probe["inplane_shear_n_per_mm"][3] == pytest.approx(raw_drive, rel=1e-12)
+    assert probe["inplane_shear_n_per_mm"][4] == pytest.approx(raw_drive, rel=1e-12)
+    assert probe["inplane_shear_n_per_mm"][5] == pytest.approx(raw_drive, rel=1e-12)
+    assert probe["inplane_shear_n_per_mm"][6] == pytest.approx(raw_drive, rel=1e-5)
+    assert probe["inplane_shear_n_per_mm"][-1] == pytest.approx(0.0, abs=1e-12)
+    assert probe["stick_position_mm"] == pytest.approx(y_stick, rel=1e-12)
+    assert probe["energy_release_rate_n_per_mm"] == 0.0
+
+    # Check dN_xy/dy == tau_xz and |tau_xz| <= tau_f on dense interior sub-grids
+    for seg_a, seg_b in ((0.0, bonded), (bonded + 1e-4, y_stick - 1e-4), (y_stick + 1e-4, belt.W)):
+        ys = np.linspace(seg_a, seg_b, 81)
+        f = belt.fields(eps_x, a_d, ys)
+        dn_dy = np.gradient(f["inplane_shear_n_per_mm"], ys, edge_order=2)
+        np.testing.assert_allclose(dn_dy, f["interlaminar_shear_mpa"], atol=1e-7)
+        assert np.max(np.abs(f["interlaminar_shear_mpa"])) <= belt.tau_f + 1e-12
+
+    # Verify exact hoop resultant <-> strain inversion across both partial-stick and full-slip regimes
+    for test_n in (50.0, 200.0, 600.0):
+        eps_sol = belt.strain_from_hoop_resultant(test_n, a_d)
+        n_check = belt.hoop_resultant_from_strain(eps_sol, a_d)
+        assert n_check == pytest.approx(test_n, rel=1e-12)
+        # Also verify by direct numerical integration of 2/W * integral(A11*eps + A16*u') dy
+        f_end = belt.fields(eps_sol, a_d, np.array([belt.W]))
+        n_direct = 2.0 * belt.A11 * eps_sol + (2.0 * belt.A16 / belt.W) * float(f_end["ply_slip_mm"][0])
+        assert n_direct == pytest.approx(test_n, rel=1e-12)
+
+
 def test_coupled_tire_structure_analysis_payload():
     res = analyze_tire_structure(delamination_mm=10.0)
     assert res["section"]["summary"]["carcass_cord_tension_n"] > 50.0
+    assert res["section"]["summary"]["crown_interbelt_pressure_mpa"] > 0.0
+    assert res["belt_edge"]["interlaminar_pressure_mpa"] == pytest.approx(
+        res["section"]["summary"]["crown_interbelt_pressure_mpa"]
+    )
+    assert res["belt_edge"]["interlaminar_friction_mpa"] > 0.0
     assert res["belt_edge"]["peak_interlaminar_shear_mpa"] > 0.0
     assert len(res["belt_edge"]["curve_delamination_mm"]) == 41
+
+    # vertical_load_kn is footprint-only: changes footprint area without perturbing axisymmetric resultants
+    sec_lo = TubelessTireSection(TireSectionSpec(vertical_load_kn=15.0))
+    sec_hi = TubelessTireSection(TireSectionSpec(vertical_load_kn=45.0))
+    assert sec_hi.footprint_area_mm2 == pytest.approx(3.0 * sec_lo.footprint_area_mm2)
+    assert sec_hi.carcass_cord_tension_n == pytest.approx(sec_lo.carcass_cord_tension_n)
+    assert sec_hi.belt_hoop_resultant_n_per_mm == pytest.approx(sec_lo.belt_hoop_resultant_n_per_mm)
+
     with pytest.raises(ValueError):
         TireSectionSpec(inflation_pressure_mpa=-0.1)
     with pytest.raises(ValueError):
