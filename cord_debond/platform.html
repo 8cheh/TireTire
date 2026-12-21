@@ -37,6 +37,7 @@
   .value { color: var(--muted); font-variant-numeric: tabular-nums; }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
   fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; }
+  fieldset label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
   legend { font-size: 14px; margin-bottom: 4px; }
   button {
     border: 0;
@@ -58,6 +59,10 @@
   .metrics dt { color: var(--muted); font-size: 12px; }
   .metrics dd { margin: 4px 0 0; font-size: 18px; font-variant-numeric: tabular-nums; }
   .error { color: #b91c1c; min-height: 1.2em; margin: 0; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; margin-left: 8px; vertical-align: middle; }
+  .badge.ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+  .badge.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+  .backlink { font-size: 13px; color: var(--accent); text-decoration: none; float: right; margin-top: 6px; }
   @media (max-width: 860px) {
     main { grid-template-columns: 1fr; }
     .metrics { grid-template-columns: repeat(2, 1fr); }
@@ -66,8 +71,9 @@
 </head>
 <body>
 <header>
-  <h1>帘线脱粘</h1>
-  <p>一根帘线从夹持的橡胶里抽出。界面按 Alfano–Sacco，压力只进损伤部分的摩擦；橡胶剪切按 Chen–Yan。温度和湿度同时降低刚度、强度、断裂能和橡胶剪切模量。</p>
+  <a class="backlink" href="/">← 返回分层实验室与整胎模型</a>
+  <h1>帘线脱粘 · 经典求解器</h1>
+  <p>一根帘线从夹持的橡胶里抽出。界面按 Alfano–Sacco，压力只进损伤部分的摩擦；橡胶剪切按 Chen–Yan。每一步都保存界面滑移分布，弧长法支持刚性与软橡胶起裂折返并拦截负位移卸载分叉。</p>
 </header>
 <main>
   <form id="controls">
@@ -85,6 +91,7 @@
       <label><input type="radio" name="path" value="pullout" checked> 抽出</label>
       <label><input type="radio" name="path" value="reversal"> 卸载再加载</label>
       <label><input type="radio" name="path" value="arc"> 刚性弧长</label>
+      <label><input type="radio" name="path" value="rubber_arc"> 橡胶弧长</label>
       <label><input type="radio" name="path" value="slip"> 滑移回弹</label>
     </fieldset>
     <label class="check">叠上 25 °C 干燥无压力
@@ -179,7 +186,9 @@ function drawForce() {
   if (!points.length) return;
   const forces = points.map((point) => point.force);
   const slips = points.map((point) => point.end_slip);
+  const xMin = Math.min(0, ...slips);
   const xMax = Math.max(1e-6, ...slips);
+  const xSpan = Math.max(xMax - xMin, 1e-6);
   const rawMax = Math.max(0, ...forces);
   const rawMin = Math.min(0, ...forces);
   const yMax = Math.max(rawMax * 1.08, 1);
@@ -187,7 +196,7 @@ function drawForce() {
   const left = 64, right = 16, top = 16, bottom = 36;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
-  const xOf = (value) => left + plotWidth * value / xMax;
+  const xOf = (value) => left + plotWidth * (value - xMin) / xSpan;
   const yOf = (value) => top + plotHeight * (1 - (value - yMin) / (yMax - yMin));
   ctx.strokeStyle = "#e7e5e4";
   ctx.fillStyle = "#57534e";
@@ -228,10 +237,16 @@ function drawForce() {
   });
   ctx.setLineDash([]);
   if (current) {
+    ctx.fillStyle = "rgba(194, 65, 12, 0.35)";
+    for (const pt of current.points) {
+      ctx.beginPath();
+      ctx.arc(xOf(pt.end_slip), yOf(pt.force), 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
     const point = current.points[selected];
     ctx.fillStyle = "#c2410c";
     ctx.beginPath();
-    ctx.arc(xOf(point.end_slip), yOf(point.force), 4.5, 0, Math.PI * 2);
+    ctx.arc(xOf(point.end_slip), yOf(point.force), 4.8, 0, Math.PI * 2);
     ctx.fill();
   }
   canvas._map = { xOf, yOf, left, plotWidth, xMax };
@@ -304,12 +319,12 @@ function nearestPoint(event) {
   if (!current || !forceCanvas._map) return;
   const rect = forceCanvas.getBoundingClientRect();
   const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
   const map = forceCanvas._map;
-  const displacement = ((x - map.left) / map.plotWidth) * map.xMax;
   let best = 0;
   let distance = Infinity;
   current.points.forEach((point, index) => {
-    const gap = Math.abs(point.end_slip - displacement);
+    const gap = Math.hypot(map.xOf(point.end_slip) - x, map.yOf(point.force) - y);
     if (gap < distance) {
       distance = gap;
       best = index;
@@ -329,11 +344,15 @@ function render() {
   if (!current) return;
   const point = current.points[selected];
   const props = current.properties;
-  forceCaption.textContent =
-    `第 ${selected + 1} 点：位移 ${point.end_slip.toFixed(3)} mm，抽出力 ${point.force.toFixed(1)} N，脱开 ${point.debond_length.toFixed(2)} mm。`;
+  const badgeClass = current.completed ? "ok" : "warn";
+  const badge = current.status_label
+    ? `<span class="badge ${badgeClass}">${current.status_label}</span>`
+    : "";
+  forceCaption.innerHTML =
+    `第 ${selected + 1} / ${current.points.length} 点：位移 ${point.end_slip.toFixed(3)} mm，抽出力 ${point.force.toFixed(1)} N，脱开 ${point.debond_length.toFixed(2)} mm。${badge}`;
   profileCaption.textContent = point.slip
-    ? "橙线是起裂滑移和完全分离。纵轴是界面滑移。"
-    : "刚性弧长和滑移回弹只保留路径终点的滑移分布。";
+    ? "橙线是起裂滑移和完全分离。纵轴是界面滑移；点击上方曲线任意点（含回弹折返段）均可查看该步分布。"
+    : "这一步没有留下滑移分布。";
   metrics.innerHTML = [
     metric("这一步抽出力", `${point.force.toFixed(1)} N`),
     metric("稳态前沿力", `${props.propagation_force.toFixed(1)} N`),
@@ -342,7 +361,7 @@ function render() {
     metric("界面峰值", `${props.peak_traction.toFixed(2)} MPa`),
     metric("断裂能", `${props.fracture_energy.toFixed(3)} N/mm`),
     metric("橡胶柔度", `${props.matrix_compliance.toFixed(4)} mm/MPa`),
-    metric("橡胶剪切模量", `${props.rubber_shear.toFixed(3)} MPa`),
+    metric("热/泊松参考压力", `${props.radial_thermal_mpa >= 0 ? "+" : ""}${props.radial_thermal_mpa.toFixed(3)} / ${props.radial_poisson_peak_mpa.toFixed(3)} MPa`),
   ].join("");
 }
 

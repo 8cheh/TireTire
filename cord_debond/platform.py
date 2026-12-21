@@ -18,6 +18,7 @@ from cord_debond.benchmarks import comparisons
 from cord_debond.environment import (
     ServiceCondition,
     cord_modulus,
+    effective_interface_pressure,
     make_pullout,
     rubber_shear_modulus,
 )
@@ -31,6 +32,14 @@ from cord_debond.pullout import (
     solve_interface_slip,
     solve_pullout,
 )
+from cord_debond.radial import RadialCoupling
+from cord_debond.tire_structure import (
+    BeltPackageSpec,
+    TireSectionSpec,
+    TubelessTireSection,
+    analyze_tire_structure,
+)
+from cord_debond.verify import run_verification
 
 PAGE = Path(__file__).with_name("lab.html")
 ASSETS = {
@@ -42,7 +51,17 @@ ASSETS = {
 NODES = 121
 HOST = "127.0.0.1"
 PORT = 8765
-PATHS = ("pullout", "reversal", "arc", "slip")
+PATHS = ("pullout", "reversal", "arc", "rubber_arc", "slip")
+ARC_STEPS = 96
+RUBBER_ARC_STEPS = 60
+
+_STOP_LABELS = {
+    "completed": "已完成指定加载路径",
+    "fully_debonded": "已走完完整脱粘与回弹段",
+    "end_separated": "已越过起裂折点并走完加载端软化回弹",
+    "step_limit": "达到步数上限，回弹段尚未走完",
+    "branch_terminated": "已拦截离开抽出分支/负位移状态，停在最后有效抽出平衡点",
+}
 
 
 def solve_case(
@@ -53,7 +72,7 @@ def solve_case(
 ) -> dict:
     """One pull-out history and the interface slip at every saved point."""
     if path not in PATHS:
-        raise ValueError("路径要在抽出、卸载再加载、刚性弧长、滑移回弹之中")
+        raise ValueError("路径要在抽出、卸载再加载、刚性弧长、橡胶弧长、滑移回弹之中")
     if not 0.0 <= temperature_c <= 150.0:
         raise ValueError("温度要在 0 到 150 °C")
     if not 0.0 <= pressure_mpa <= 12.0:
@@ -65,6 +84,7 @@ def solve_case(
     )
     problem = make_pullout(condition, n_nodes=NODES)
     limit, limit_slip = local_map_peak(problem)
+    profiles: list[np.ndarray] = []
     if path == "arc":
         rigid = CordPullout(
             length=problem.length,
@@ -73,14 +93,15 @@ def solve_case(
             cohesive=problem.cohesive,
             n_nodes=NODES,
         )
-        curve = solve_arc_length(rigid, step_length=0.2, n_steps=36)
-        profiles = [None] * (curve.end_slip.size - 1) + [curve.slip]
+        curve = solve_arc_length(rigid, step_length=0.2, n_steps=ARC_STEPS, profiles=profiles)
+    elif path == "rubber_arc":
+        curve = solve_arc_length(
+            problem, step_length=0.2, n_steps=RUBBER_ARC_STEPS, profiles=profiles
+        )
     elif path == "slip":
         slips = np.linspace(0.0, problem.cohesive.delta_f, 17)
-        curve = solve_interface_slip(problem, slips)
-        profiles = [None] * (curve.end_slip.size - 1) + [curve.slip]
+        curve = solve_interface_slip(problem, slips, profiles=profiles)
     else:
-        profiles = []
         curve = solve_pullout(problem, _targets(problem, path, limit), profiles)
     points = []
     for end, force, debond, slip in zip(
@@ -91,12 +112,20 @@ def solve_case(
                 "end_slip": _num(end),
                 "force": _num(force),
                 "debond_length": _num(debond),
-                "slip": None if slip is None else [_num(value) for value in slip],
+                "slip": [_num(value) for value in slip],
             }
         )
     law = problem.cohesive
+    rad_audit = effective_interface_pressure(
+        condition,
+        radial=RadialCoupling(outer_boundary="fixed"),
+        axial_force_n=float(curve.peak_force),
+    )
     return {
         "path": path,
+        "completed": bool(curve.completed),
+        "stop_reason": curve.stop_reason,
+        "status_label": _STOP_LABELS.get(curve.stop_reason, curve.stop_reason),
         "z": [_num(value) for value in curve.z],
         "length": _num(problem.length),
         "points": points,
@@ -116,8 +145,64 @@ def solve_case(
             "propagation_force": _num(propagation_force(problem)),
             "limit_displacement": _num(limit),
             "limit_slip": _num(limit_slip),
+            "radial_thermal_mpa": _num(rad_audit["thermal_pressure_mpa"]),
+            "radial_poisson_peak_mpa": _num(rad_audit["poisson_pressure_mpa"]),
         },
     }
+
+
+def tire_structure_case(payload: dict) -> dict:
+    """Validated inputs for the separate tubeless tire section and belt-edge model."""
+    if not isinstance(payload, dict):
+        raise ValueError("请输入有效的整胎与带束参数")
+
+    def _get(name: str, default: float, lo: float, hi: float) -> float:
+        val = payload.get(name, default)
+        if type(val) not in (int, float) or not math.isfinite(val) or not lo <= val <= hi:
+            raise ValueError(f"{name} 须在 {lo} 到 {hi} 之间")
+        return float(val)
+
+    rim_r = _get("rim_radius_mm", 285.75, 120.0, 450.0)
+    sec_w = _get("section_width_mm", 295.0, 125.0, 450.0)
+    ar = _get("aspect_ratio", 0.80, 0.30, 1.00)
+    belt_hw = _get("belt_half_width_mm", 115.0, 40.0, 200.0)
+    crown_rt = _get("crown_transverse_radius_mm", 340.0, 100.0, 2000.0)
+    pi_mpa = _get("inflation_pressure_mpa", 0.85, 0.10, 1.50)
+    speed = _get("speed_kmh", 80.0, 0.0, 300.0)
+    fz_kn = _get("vertical_load_kn", 30.0, 0.0, 100.0)
+    angle = _get("cord_angle_deg", 20.0, 10.0, 45.0)
+    skim_h = _get("skim_thickness_mm", 0.8, 0.2, 5.0)
+    skim_g = _get("skim_shear_mpa", 2.5, 0.3, 20.0)
+    tough = _get("interlaminar_toughness_n_per_mm", 3.5, 0.2, 30.0)
+    friction_mu = _get("friction_mu", 0.30, 0.0, 1.5)
+    temp_c = _get("temperature_c", 25.0, 0.0, 150.0)
+    rh = _get("relative_humidity", 0.0, 0.0, 1.0)
+    delam = _get("delamination_mm", 0.0, 0.0, max(0.0, belt_hw - 1.0))
+
+    section_spec = TireSectionSpec(
+        rim_radius_mm=rim_r,
+        section_width_mm=sec_w,
+        aspect_ratio=ar,
+        belt_half_width_mm=belt_hw,
+        crown_transverse_radius_mm=crown_rt,
+        inflation_pressure_mpa=pi_mpa,
+        speed_kmh=speed,
+        vertical_load_kn=fz_kn,
+    )
+    if "interlaminar_pressure_mpa" in payload:
+        p_inter = _get("interlaminar_pressure_mpa", 0.0, 0.0, 5.0)
+    else:
+        p_inter = TubelessTireSection(section_spec).crown_interbelt_pressure_mpa
+    belt_spec = BeltPackageSpec(
+        belt_half_width_mm=belt_hw,
+        cord_angle_deg=angle,
+        skim_thickness_mm=skim_h,
+        skim_shear_mpa=skim_g,
+        interlaminar_toughness_n_per_mm=tough,
+        friction_mu=friction_mu,
+    )
+    cond = ServiceCondition(temperature_c=temp_c, pressure_mpa=p_inter, relative_humidity=rh)
+    return analyze_tire_structure(section_spec, belt_spec, cond, delamination_mm=delam)
 
 
 @lru_cache(maxsize=32)
@@ -145,6 +230,11 @@ class PlatformHandler(BaseHTTPRequestHandler):
         if path == "/api/benchmarks":
             self._send(200, json.dumps(comparisons(), allow_nan=False).encode(), "application/json")
             return
+        if path == "/api/verify":
+            self._send(
+                200, json.dumps(run_verification(), allow_nan=False).encode(), "application/json"
+            )
+            return
         if path not in ASSETS:
             self._send(404, b'{"error":"not found"}', "application/json")
             return
@@ -153,7 +243,7 @@ class PlatformHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/solve", "/api/layers"):
+        if path not in ("/api/solve", "/api/layers", "/api/tire_structure"):
             self._send(404, b'{"error":"not found"}', "application/json")
             return
         try:
@@ -167,6 +257,8 @@ class PlatformHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if path == "/api/layers":
                 result = lab_case(payload)
+            elif path == "/api/tire_structure":
+                result = tire_structure_case(payload)
             else:
                 values = [
                     float(payload[k])

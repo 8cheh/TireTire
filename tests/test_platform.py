@@ -5,6 +5,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 
 import numpy as np
+import pytest
 
 from cord_debond.platform import PlatformHandler, solve_case
 
@@ -119,6 +120,82 @@ def test_layer_lab_routes_and_validation():
                 assert request("POST", "/api/layers", payload)[0] == 400
             assert request("POST", "/api/layers", "", {"Content-Length": "bad"})[0] == 400
             assert request("GET", "/../pyproject.toml")[0] == 404
+
+            # Radial coupling toggle via /api/layers (#8)
+            status, data = request("POST", "/api/layers", '{"pressure_mpa":8,"temperature_c":100,"radial_coupling":1}')
+            rad = json.loads(data)
+            assert status == 200 and rad["balance"] < 1e-7
+            assert rad["properties"]["radial_enabled"] is True
+            assert rad["properties"]["thermal_pressure_mpa"] > 0.0
+            assert rad["properties"]["poisson_pressure_peak_mpa"] < 0.0
+
+            # Separate tire section & belt-edge delamination API (#10)
+            status, data = request("POST", "/api/tire_structure", '{"inflation_pressure_mpa":0.85,"delamination_mm":10}')
+            ts = json.loads(data)
+            assert status == 200
+            assert ts["section"]["summary"]["max_equilibrium_residual_n"] < 1e-8
+            assert ts["belt_edge"]["interlaminar_pressure_mpa"] > 0.0
+            assert ts["belt_edge"]["interlaminar_friction_mpa"] > 0.0
+            assert ts["belt_edge"]["energy_release_rate_n_per_mm"] > 0.0
+
+            # Explicit interlaminar pressure controls delaminated-face friction via API
+            status0, data0 = request(
+                "POST",
+                "/api/tire_structure",
+                '{"inflation_pressure_mpa":0.85,"delamination_mm":15,"interlaminar_pressure_mpa":0.0}',
+            )
+            status1, data1 = request(
+                "POST",
+                "/api/tire_structure",
+                '{"inflation_pressure_mpa":0.85,"delamination_mm":15,"interlaminar_pressure_mpa":1.2}',
+            )
+            assert status0 == 200 and status1 == 200
+            ts0, ts1 = json.loads(data0), json.loads(data1)
+            assert ts0["belt_edge"]["interlaminar_friction_mpa"] == 0.0
+            assert ts1["belt_edge"]["interlaminar_friction_mpa"] > 0.0
+            assert ts1["belt_edge"]["energy_release_rate_n_per_mm"] < ts0["belt_edge"]["energy_release_rate_n_per_mm"]
+            assert request("POST", "/api/tire_structure", '{"interlaminar_pressure_mpa":-0.5}')[0] == 400
+
+            # Verification audit endpoint (#4)
+            status, data = request("GET", "/api/verify")
+            ver = json.loads(data)
+            assert status == 200 and ver["all_passed"] is True
         finally:
             server.shutdown()
             thread.join(timeout=2)
+
+
+def test_arc_and_slip_paths_preserve_every_profile_and_prevent_negative_displacement():
+    # Issue #9: every step in arc, rubber_arc, and slip keeps its slip profile
+    for path in ("arc", "rubber_arc", "slip"):
+        res = solve_case(25.0, 0.0, 0.0, path)
+        assert len(res["points"]) >= 8
+        assert all(
+            pt["slip"] is not None and len(pt["slip"]) == len(res["z"])
+            for pt in res["points"]
+        )
+
+    # Issue #7: rigid arc-length at 25 C dry 0 MPa completes the full snap-back
+    rigid_dry = solve_case(25.0, 0.0, 0.0, "arc")
+    assert rigid_dry["completed"] is True
+    assert rigid_dry["stop_reason"] == "fully_debonded"
+    assert rigid_dry["points"][-1]["debond_length"] == pytest.approx(80.0)
+    assert abs(rigid_dry["points"][-1]["force"]) < 1e-2
+
+    # Issue #7: soft-rubber arc-length passes onset fold and snaps back
+    soft_arc = solve_case(25.0, 0.0, 0.0, "rubber_arc")
+    assert soft_arc["completed"] is True
+    assert soft_arc["stop_reason"] == "end_separated"
+    peak_u = max(pt["end_slip"] for pt in soft_arc["points"])
+    assert peak_u > 2.0 and soft_arc["points"][-1]["end_slip"] < 0.2
+
+    # Issue #11: hot, humid, pressurized rigid arc-length never goes to negative displacement
+    for temp, press, rh in ((100.0, 8.0, 0.8), (60.0, 4.0, 0.4), (25.0, 8.0, 0.0)):
+        res = solve_case(temp, press, rh, "arc")
+        assert min(pt["end_slip"] for pt in res["points"]) >= -1e-6
+        assert min(pt["force"] for pt in res["points"]) >= -1.0
+        assert all(pt["slip"] is not None for pt in res["points"])
+    hot_wet_press = solve_case(100.0, 8.0, 0.8, "arc")
+    assert hot_wet_press["completed"] is True
+    assert hot_wet_press["points"][-1]["debond_length"] == pytest.approx(80.0)
+    assert hot_wet_press["points"][-1]["force"] == pytest.approx(361.91147, rel=1e-3)

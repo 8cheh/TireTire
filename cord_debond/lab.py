@@ -7,6 +7,7 @@ import numpy as np
 
 from .environment import ServiceCondition
 from .layered import LayeredPullout, Specimen, TestRig
+from .radial import RadialCoupling, radial_pressure_audit
 
 LIMITS = {
     "frame_compliance": (0, 10),
@@ -27,21 +28,33 @@ LIMITS = {
     "temperature_c": (0, 150),
     "relative_humidity": (0, 1),
     "pressure_mpa": (0, 12),
+    "radial_coupling": (0, 2),
 }
 
 
 def lab_case(inputs):
     s, env, rig = asdict(Specimen()), asdict(ServiceCondition()), asdict(TestRig())
+    radial_mode = 0
     if not isinstance(inputs, dict) or inputs.keys() - LIMITS.keys():
         raise ValueError("请输入有效的试样和环境参数")
     for key, value in inputs.items():
         lo, hi = LIMITS[key]
         if type(value) not in (int, float) or not lo <= value <= hi:
             raise ValueError(f"{key} 须在 {lo} 到 {hi} 之间")
-        (s if key in s else rig if key in rig else env)[key] = value
+        if key == "radial_coupling":
+            if int(value) != value:
+                raise ValueError("radial_coupling 须为 0（关闭）、1（外壁夹持）或 2（外壁自由）")
+            radial_mode = int(value)
+        else:
+            (s if key in s else rig if key in rig else env)[key] = value
     if 0 < rig["free_ea"] < 1:
         raise ValueError("外露段 EA 须大于等于 1 N，或用 0 表示与埋入段相同")
-    m = LayeredPullout(Specimen(**s), ServiceCondition(**env), rig=TestRig(**rig))
+    radial = (
+        None
+        if radial_mode == 0
+        else RadialCoupling(outer_boundary="fixed" if radial_mode == 1 else "free")
+    )
+    m = LayeredPullout(Specimen(**s), ServiceCondition(**env), rig=TestRig(**rig), radial=radial)
     points = m.path()
     profile = np.linspace(0, m.L, 101)
     # Independent quadrature of transferred shear on the actual subintervals.
@@ -91,8 +104,25 @@ def lab_case(inputs):
         )
     if not isfinite(error) or error > 1e-6 * max(peak, 1.0):
         raise ArithmeticError("轴力与剪应力积分不平衡，请检查极端参数组合")
+    audit_coupling = radial or RadialCoupling(outer_boundary="fixed")
+    # Compute reference Lamé radial audit at peak force even when radial coupling is off
+    dt = env["temperature_c"] - 25.0
+    wet = 1.0 - 0.35 * env["relative_humidity"]
+    rubber_g_t = float(s["rubber_g"] * wet * np.exp(-0.010 * dt))
+    steel_e_t = float(s["steel_e"] * (1.0 - 4.0e-4 * dt))
+    rad_peak = radial_pressure_audit(
+        radius=s["radius"],
+        outer_radius=s["outer_radius"],
+        steel_e=steel_e_t,
+        rubber_g=rubber_g_t,
+        axial_stiffness=m.EA,
+        temperature_c=env["temperature_c"],
+        pressure_mpa=env["pressure_mpa"],
+        axial_force_n=peak,
+        coupling=audit_coupling,
+    )
     return {
-        "inputs": {**s, **env, **rig},
+        "inputs": {**s, **env, **rig, "radial_coupling": radial_mode},
         "points": rows,
         "balance": float(error),
         "properties": {
@@ -112,5 +142,11 @@ def lab_case(inputs):
             "effective": m.u0 * m.K,
             "transfer": 1 / m.beta,
             "jump": bool(m.jump),
+            "radial_enabled": bool(radial_mode != 0),
+            "radial_boundary": audit_coupling.outer_boundary,
+            "thermal_pressure_mpa": rad_peak["thermal_pressure_mpa"],
+            "poisson_pressure_peak_mpa": rad_peak["poisson_pressure_mpa"],
+            "effective_pressure_peak_mpa": rad_peak["effective_pressure_mpa"],
+            "radial_stiffness_mpa": rad_peak["radial_stiffness_mpa"],
         },
     }

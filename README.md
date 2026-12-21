@@ -1,14 +1,32 @@
-# TireTire · 帘线与橡胶的界面脱粘
+# TireTire · 钢帘线–橡胶界面脱粘与轮胎带束层脱层
 
-TireTire 模拟一根钢帘线从橡胶中沿轴向抽出的过程。改变温度、界面压力和相对湿度，可以比较抽出力、脱粘长度和沿帘线的界面滑移分布。
+TireTire 提供一套经过分层核验的轮胎钢帘线–橡胶力学求解与交互实验平台，覆盖**单根钢帘线抽出**（含黏合胶层、试验机柔度、温湿度、库仑摩擦滞回、泊松收缩与热失配径向耦合）以及独立建模的**真空胎断面平衡**与**交叉带束层端部周向剪切脱层**。
 
-**分层求解器**把横梁位移拆成界面滑移、黏合胶剪切、主体橡胶剪切、外露帘线伸长和机架变形。可逐步查看起裂、峰值、软化和突跳，导出曲线与局部分布。需要反复抽拉和弧长路径时可切换到经典求解器。
+> **想快速看懂全部物理模型与准确性验证？**
+> - 一键运行全套 13 项准确性核验：`python -m cord_debond.verify`
+> - 完整图文版 PDF 手册：[TireTire 物理模型与准确性核验说明 (PDF)](docs/TireTire_Physical_Model_and_Verification.pdf)
+> - 详细推导与文献对照：[MODEL.md](MODEL.md)
 
-[快速开始](#快速开始) · [模型推导与适用范围](MODEL.md) · [文献对照](#文献对照) · [经典算例](#全部算例)
+[模型总览与选用](#模型总览与选用) · [快速开始](#快速开始) · [准确性核验](#准确性核验) · [径向耦合与胶料标定](#径向耦合与胶料标定) · [整胎断面与带束脱层](#整胎断面与带束脱层) · [经典求解器与算例](#经典求解器)
+
+---
+
+## 模型总览与选用
+
+仓库包含四组职责清晰的独立物理模块，避免不同假设混在一起：
+
+| 你想分析的问题 | 使用模块 / 页面 | 核心控制方程与边界条件 | 准确性核验方式 |
+| --- | --- | --- | --- |
+| **单根帘线单调抽出**（含黏合胶、试验机/外露段柔度、突跳释放量） | `LayeredPullout` / 主页 `/` | 分段解析剪滞 + 横梁位移控制 $D = u(L) + C_e F$ + 可选 Gao–Mai–Cotterell 径向耦合 | 24 点 Gauss–Legendre 力平衡 ($<10^{-7}$ N)、功守恒 ($<5\times 10^{-5}$)、独立 161 节点弹簧 FEM ($<0.03$ N) |
+| **单根帘线往返卸载、弧长回弹与滑移控制**（含软橡胶起裂折返） | `CordPullout` / 经典页 `/classic` | Alfano–Sacco 双线性内聚 + 滞回库仑摩擦 + Chen–Yan 橡胶剪切，Crisfield 弧长法（过折点 + 防负位移） | 弹性/软化/脱粘/四分之一波/有柔度尾流卸载再加载/折返后闭式场对照 |
+| **泊松收缩、热失配附加压力与真实胶料标定** | `RadialCoupling`、`calibrate_compound` | 轴对称 Lamé 厚壁圆筒径向相容 + Gao–Mai–Cotterell 指数滑移尾流 + 最小二乘参数反演 | 独立径向 FDM 核对 Lamé 刚度 ($<2\times 10^{-4}$)、闭式尾力误差 $<10^{-6}$ |
+| **真空胎整胎断面平衡与带束层端部周向剪切脱层** | `TubelessTireSection`、`BeltEdgeDelamination` / 主页「整胎与带束脱层」页签 | 独立控制方程：Day–Gehman 胎体膜平衡 $r N_\phi\sin\psi = \frac{p_i}{2}(r^2 - r_m^2)$ + Puppo–Evensen/Ebbott $\pm\theta$ 交叉带束剪滞 $A_{66} u'' = \frac{2G_s}{h_s}u$ | 断面平衡残差 $<10^{-10}$ N、$G(a) = -\partial\Pi/\partial a$ ($<10^{-8}$)、独立 1D FEM ($<2\times 10^{-4}$) |
+
+---
 
 ## 快速开始
 
-准备 **Python 3.11+**，建议先激活虚拟环境。求解器用 [`numpy.trapezoid`](https://numpy.org/doc/stable/reference/generated/numpy.trapezoid.html) 积分，需要 **NumPy 2.0+**。
+准备 **Python 3.11+** 与 **NumPy 2.0+**（求解器使用 [`numpy.trapezoid`](https://numpy.org/doc/stable/reference/generated/numpy.trapezoid.html)）：
 
 ```bash
 git clone https://github.com/8cheh/TireTire.git
@@ -17,97 +35,105 @@ python -m pip install "numpy>=2.0"
 python -m cord_debond.platform
 ```
 
-在浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。计算在本机运行，使用期间请保持终端开启，结束时按 `Ctrl+C`。
+在浏览器打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。计算在本机运行，结束时按 `Ctrl+C`。
 
-1. 选择 **基准 · 含黏合胶层**，点 **峰值**。默认峰值为 **692.91 N**，对应端位移 **1.169 mm**。下方可以查看轴力、滑移或界面剪应力沿埋长的变化。
-2. 点 **固定对比曲线**，切换到 **加压 · 摩擦滑移**。在 8 MPa 接触压力下，整段滑移后仍有 **361.91 N** 阻力。接触压力与轮胎充气压力不同。
-3. 点 **重置**，拖动滑块到竖向虚线附近。用左右箭头查看同一位移下突跳前后的两个状态。**导出 CSV** 保存力–位移路径，**导出此步** 保存当前局部分布。
+1. **抽出试验**（首页默认）：选择 **基准 · 含黏合胶层** 或 **试验机 · 外露 50 mm**，可在左侧开启 **径向压力耦合（外壁夹持 / 外壁自由 Lamé）**，查看五项位移分解、沿埋长局部分布、24 点高斯力平衡误差并导出 CSV。
+2. **整胎与带束脱层**（顶部第二个页签）：切换 **295/80R22.5 全钢载重胎** 或 **205/55R16 轿车胎**，查看真空胎半断面膜平衡轮廓、$\pm\theta$ 交叉带束层间周向剪应力 $\tau_{xz}(y)$ 以及端部脱层能量释放率 $G(a)$ 与韧性 $G_c$。
+3. **文献对照**（顶部第三个页签）：查看 Jiang 等（2022）、Li 等（2019）和 Fujita 等（2013）三组公开试验留出误差。
+4. **经典求解器**（[http://127.0.0.1:8765/classic](http://127.0.0.1:8765/classic)）：提供 **抽出 / 卸载再加载 / 刚性弧长 / 橡胶弧长 / 滑移回弹** 五条路径，**所有路径每一步均保留完整滑移分布**，曲线支持二维最近点点击，并明确显示回弹是否走完及终止原因。
 
-### 试验机位移和抽出端位移有多大区别？
-
-保持基准试样，先点 **固定对比曲线**，再选 **试验机 · 外露 50 mm**。外露段和机架使初始表观刚度从 629.73 降到 358.01 N/mm。在这两个预设中，峰值力同为 692.91 N，峰值横梁位移从 1.169 增至 2.004 mm。跳前力也会改变。图的横轴始终表示横梁位移，图下方同时显示试样端位移。
+### 分层求解器与试验机柔度 Python 示例
 
 ```python
-from cord_debond import LayeredPullout, TestRig
+from cord_debond import LayeredPullout, Specimen, TestRig
 
 rig = TestRig(free_length=50, frame_compliance=0.1)  # mm、mm/kN
-model = LayeredPullout(rig=rig)
+model = LayeredPullout(Specimen(layer=0.1, layer_g=4.0), rig=rig)
 for side in ("before", "after"):
     p = model.at(model.fold.travel, side=side)
     print(f"{side}  横梁 {p.travel:.4f} mm  试样端 {p.end:.4f} mm  {p.force:.2f} N")
 ```
 
-同一横梁位置 2.1595 mm，试样端位移从 1.4698 增至 2.1595 mm，力从 572.30 降到 0 N。只用横梁行程估计界面滑移会高估起裂前的滑移。导出 CSV 中的 `end_mm` 仍表示试样端位移，`travel_mm` 是横梁行程。
+同一横梁位置 `2.1595 mm`，试样端位移从 `1.4698` 跳至 `2.1595 mm`，力从 `572.30` 降到 `0 N`。多标距裸帘线拉伸标定可使用 `TestRig.from_gauge_tests(free_length, gauges, stiffness)`。
 
-有裸帘线多标距拉伸记录时，可用 `TestRig.from_gauge_tests(free_length, gauges, stiffness)` 从标距（mm）和对应的拉直段力–横梁位移斜率（N/mm）估计外露段 EA 和机架柔度。见 [模型和标定方法](MODEL.md#从试样端到试验机横梁)。
+---
 
-### 默认刚性装置下按试样端位移查询
+## 准确性核验
 
-```python
-from cord_debond import LayeredPullout, Specimen
+直接运行内置核验脚本，复现全部三层核对（数学守恒 + 独立网格收敛 + 公开文献留出）：
 
-model = LayeredPullout(Specimen(layer=0.1, layer_g=4.0))
-point = model.at(1.36)  # 单调加载至 1.36 mm
-print(f"{point.force:.2f} N，完全脱粘 {model.L - point.b:.2f} mm")
-print(model.fields(point, [0, 40, 80])["axial"])  # 三处的轴力，单位 N
-
-for side in ("before", "after"):
-    state = model.at(model.fold.end, side=side)
-    print(f"{side}  {state.end:.4f} mm  {state.force:.2f} N")
+```bash
+python -m cord_debond.verify
 ```
 
-基准算例在 1.36 mm 时为 637.73 N，已完全脱粘 9.17 mm。到 1.5433 mm 时，力从 436.55 N 跳到 0 N。查询跳点两侧请使用未舍入的 `model.fold.end`。`at` 不保留卸载历史。
+- **第一层（数学与守恒核对，9 项）**：覆盖含橡胶剪切弹性解、有橡胶柔度扩展尾流卸载/再加载与前沿力变化、软橡胶起裂折返后弧长路径 vs 闭式场、服务柔度 Griffith 等功守恒与突跳审计、热湿有压刚性弧长防负位移保护、分层 + 试验机功守恒、Lamé 径向耦合 Gao–Mai–Cotterell 尾力、真空胎断面膜平衡以及带束层端部脱层 $G(a) = -\partial\Pi/\partial a$ 与独立 FEM。
+- **第二层（独立网格收敛，1 项）**：独立组装 41 → 81 → 161 节点弹簧有限元，反力误差按 $O(h^2)$ 从 `0.422 N → 0.109 N → 0.0255 N` 收敛。
+- **第三层（公开试验留出对照，3 项）**：
+  - [Fujita 等裸帘线拉伸（图 8、9）](https://www.nipponsteel.com/en/tech/report/nsc/pdf/103-21.pdf#page=3)：7 个留出点单段 / 两段 / 三段 MAE 分别为 `64.11` / `10.13` / `3.01 N`。
+  - [Jiang 等轮胎水热浸泡（图 11）](https://www.mdpi.com/2073-4360/14/15/3098)：11 个留出点表观剪切强度 MAE `0.270 MPa`（MAPE `6.15%`），仅代表同序列已知端点间插值。
+  - [Li 等输送带埋长（表 1）](https://doi.org/10.1155/2019/6926413)：50 mm 单点标定外推 70 / 80 / 100 mm，MAPE `3.85%`，MAE `230 N`（优于正比外推 `329 N`）。
 
-## 文献对照
+---
 
-点击页面的 **文献对照**，或运行 `python -m cord_debond.benchmarks`。固定算例单独计算，不随首页试样参数变化。
+## 径向耦合与胶料标定
 
-- [裸帘线拉伸试验，图 8、9](https://www.nipponsteel.com/en/tech/report/nsc/pdf/103-21.pdf#page=3) 比较了单段、两段和三段刚度。7 个留出读图点的拉力平均绝对误差分别为 64.11、10.13、3.01 N。该对照只描述裸帘线加载，未用它替代硫化后的埋入段参数。
-- [轮胎钢帘线水热试验，图 11](https://www.mdpi.com/2073-4360/14/15/3098) 的 11 个留出读图点，表观界面剪切强度平均绝对误差为 0.270 MPa。这里检验已知日期之间的插值，在 90 °C 组直接对强度插值更准。
-- [输送带钢帘线试验，表 1](https://doi.org/10.1155/2019/6926413) 用 50 mm 埋长标定，在另外三个长度上峰值力平均绝对百分比误差为 3.85%。该试验只能作为埋长趋势的参考。
+默认参数均为**示意值**（`ILLUSTRATIVE_COMPOUND.calibrated == False`）。如需计入钢帘线泊松收缩与热膨胀失配附加压力，或按实测胶料数据标定参数：
 
-首页预设用于演示。几何假设、原始图表、标定方法、对照基线和测试见 [MODEL.md](MODEL.md)。特别是，以上误差不能代表新胶料的预测精度。
+```python
+from cord_debond import (
+    RadialCoupling,
+    ServiceCondition,
+    calibrate_compound,
+    effective_interface_pressure,
+    LayeredPullout,
+    Specimen,
+)
+
+rc = RadialCoupling(outer_boundary="fixed")  # 或 "free"
+cond = ServiceCondition(temperature_c=100, pressure_mpa=8.0, relative_humidity=0.0)
+print(effective_interface_pressure(cond, radial=rc, axial_force_n=362.0))
+model = LayeredPullout(Specimen(), cond, radial=rc)  # 滑移区自动切换为 Gao–Mai–Cotterell 指数解
+
+# 按实测多埋长峰值、压力残余滑移力和温湿度峰值反演胶料参数
+compound, report = calibrate_compound(
+    name="MyCompound",
+    source="lab pull-out series",
+    peak_forces_by_length=[(25.0, 320.0), (50.0, 410.0), (80.0, 425.0)],
+    sliding_forces_by_pressure=[(2.0, 90.5, 80.0), (8.0, 361.9, 80.0)],
+)
+```
+
+核对结果：在 25 → 100 °C、362–1325 N 轴力下，泊松收缩压降约 `0.007–0.039 MPa`，热失配附加压力约 `-0.021 MPa`（外壁自由）至 `+0.077 MPa`（外壁夹持），与既有量级估计一致且已直接写入两套抽出求解器。
+
+---
+
+## 整胎断面与带束脱层
+
+整胎断面平衡与带束层端部周向剪切脱层采用完全独立的几何、本构与边界条件，不从单根帘线抽出解直接外推。其中轴对称断面薄膜平衡由充气内压与离心载荷控制（`vertical_load_kn` 仅用于估算接地印痕面积，不改变轴对称断面合力）；脱层裂面在法向压 `interlaminar_pressure_mpa`（API 省略时默认取胎冠双带束均衡法向压）下按有界库仑粘滑平衡求解：
+
+```python
+from cord_debond import analyze_tire_structure
+
+res = analyze_tire_structure(delamination_mm=10.0)
+print("单根胎体帘线张力 (N):", res["section"]["summary"]["carcass_cord_tension_n"])
+print("带束周向张力 Nθ (N/mm):", res["section"]["summary"]["belt_hoop_resultant_n_per_mm"])
+print("带束边缘层间剪应力 (MPa):", res["belt_edge"]["peak_interlaminar_shear_mpa"])
+print("端部脱层能量释放率 G (N/mm):", res["belt_edge"]["energy_release_rate_n_per_mm"])
+```
+
+---
 
 ## 经典求解器
 
-下文的命令行示例和归档图使用原版参数及求解路径。与分层预设相比，金属面积、强度、断裂能和摩擦动员规律均有区别，峰值不能直接比较。打开 [经典页面](http://127.0.0.1:8765/classic) 可复现这些算例。
-
-**整段界面都脱粘了，为什么还要用力抽？** 下图中，抽出端位移达到 3 mm 时，三组算例的 80 mm 埋入段都已完全脱粘。界面压力为零时，抽出力降到零。压力为 8 MPa 时，滑动摩擦仍提供约 **362 N** 的阻力。
-
-![25 °C、干燥时，界面压力为 0、2、8 MPa 的抽出力随端位移变化的曲线](results/pressure_pullout.svg)
-
-[查看图中数据](results/pressure_pullout.csv) · [用 Python 复现](#用-python-复现)
-
-1. 保持 **抽出** 模式、25 °C 和相对湿度 0，将界面压力调到 **8 MPa**。
-2. 勾选 **叠上 25 °C 干燥无压力**，点击 **计算**，对比两条曲线脱粘前后的差异。
-3. 分别点击横坐标约为 2 mm 和 3 mm 的位置，查看抽出力、脱粘长度和下方的滑移分布。
-
-页面可调范围为 0–150 °C、0–12 MPa 和相对湿度 0–1（例如 `0.8` 表示 80%）。**界面压力**指橡胶作用在帘线表面的法向压力，不能直接用轮胎充气压力代替。
-
-### 在命令行查看经典基准结果
-
-```bash
-python -m cord_debond
-```
-
-程序输出抽出端位移（mm）、抽出力（N）和脱粘长度（mm）。基准工况下，位移从 2.00 mm 增至 2.25 mm 时，抽出力从 1222.02 N 降到 0 N，脱粘长度从 0 增至 80 mm。
-
-**为什么命令行和图中的峰值不同？** `peak_force` 取已保存各点中的最大值。命令行每隔 0.25 mm 取一点，得到 1222.02 N。[基准曲线](results/baseline_pullout.csv) 在极限位移的 99.5% 处多取了一点（约 2.158 mm），记录到 1318.44 N。比较峰值时，请先对齐采样位置。
-
-## 用 Python 复现
-
-在仓库根目录运行下面的代码。保持温度和湿度不变，只改变界面压力，比较图中三条曲线的终点。
+经典求解器（`cord_debond/pullout.py` 与 `/classic`）使用 Alfano–Sacco 双线性内聚 + 滞回库仑摩擦及 Chen–Yan 橡胶剪切柔度。
 
 ```python
 import numpy as np
-
 from cord_debond import ServiceCondition, make_pullout, solve_pullout
 
 displacements = np.linspace(0.0, 3.0, 13)  # mm
 for pressure in (0, 2, 8):
-    state = ServiceCondition(
-        temperature_c=25, pressure_mpa=pressure, relative_humidity=0
-    )
+    state = ServiceCondition(temperature_c=25, pressure_mpa=pressure, relative_humidity=0)
     curve = solve_pullout(make_pullout(state), displacements)
     print(f"{pressure} MPa  {curve.force[-1]:.2f} N  {curve.debond_length[-1]:.1f} mm")
 ```
@@ -118,44 +144,34 @@ for pressure in (0, 2, 8):
 8 MPa  361.91 N  80.0 mm
 ```
 
-可以用摩擦力核对最后一行。完全脱粘且整段正向滑动时，抽出力等于接触面积 `2πrL` 乘以残余剪应力 `μp`。代入帘线半径 0.3 mm、埋入长度 80 mm、摩擦系数 0.3 和压力 8 MPa，得到 **2π × 0.3 × 80 × 0.3 × 8 ≈ 361.91 N**。
+需要每一步滑移分布时，传入空列表 `profiles = []` 即可用于 `solve_pullout`、`solve_arc_length` 和 `solve_interface_slip`。
 
-### 区分端位移和界面滑移
+### 全部经典算例与存档
 
-橡胶也会发生剪切变形，因此抽出端移动 1 mm，并不意味着界面滑动了 1 mm。两者的关系为 `u = δ + cτ`，其中 `u` 是帘线位移，`δ` 是界面滑移，`c` 是橡胶剪切柔度，`τ` 是界面剪应力。刚性基体取 `c = 0`。
-
-| `PulloutCurve` 字段 | 含义 |
-| --- | --- |
-| `end_slip` | 每一步的帘线抽出端位移（mm），包括滑移控制的结果 |
-| `force` | 每一步的抽出力（N），反向滑动时可以为负 |
-| `debond_length` | 每一步已完全脱粘的长度（mm），不含部分损伤区 |
-| `z`、`slip` | 沿埋入段的坐标与最后一步的界面滑移（mm），`z[-1]` 对应抽出端 |
-
-需要每一步的滑移分布时，先创建空列表 `profiles = []`，再调用 `solve_pullout(make_pullout(state), displacements, profiles=profiles)`。`profiles[i]` 对应第 `i` 个位移点。
-
-## 全部算例
+![25 °C、干燥时，界面压力为 0、2、8 MPa 的抽出力随端位移变化的曲线](results/pressure_pullout.svg)
 
 | 想观察的现象 | 页面模式 / Python 函数 | 示例曲线 |
 | --- | --- | --- |
 | 橡胶剪切对抽出力的影响 | [导出脚本](cord_debond/export_curves.py) / `solve_pullout` | [橡胶与刚性基体](results/baseline_pullout.svg) |
 | 单个环境参数对抽出曲线的影响 | 抽出 / `solve_pullout` | [温度](results/temperature_pullout.svg) · [界面压力](results/pressure_pullout.svg) · [湿度](results/humidity_pullout.svg) |
 | 脱粘后往返抽拉时的摩擦换向 | 卸载再加载 / `solve_pullout` | [往返路径](results/reversal_pullout.svg) |
-| 刚性基体下的平衡路径 | 刚性弧长 / `solve_arc_length` | [弧长路径](results/arc_length_pullout.svg) |
+| 刚性 / 软橡胶基体下的弧长回弹路径 | 刚性弧长 · 橡胶弧长 / `solve_arc_length` | [弧长路径](results/arc_length_pullout.svg) |
 | 界面继续滑动时，抽出端位移如何折返 | 滑移回弹 / `solve_interface_slip` | [软化段回弹](results/softening_pullout.svg) |
 
-相邻两步的脱粘长度增量超过埋入长度的 20% 时，绘图程序会断开折线，避免把突跳画成连续过渡。页面的「刚性弧长」和「滑移回弹」只保留最后一步的滑移分布。
+在仓库根目录运行 `python -m cord_debond.export_curves` 可重新生成 [`results/index.html`](results/index.html) 及全部 CSV/SVG。
 
-仓库已附带七组 SVG 图和同名 CSV 数据。下载后可直接在浏览器打开 [`results/index.html`](results/index.html) 浏览。要重新生成并覆盖这些文件，在仓库根目录运行 `python -m cord_debond.export_curves`。
-
-## 经典模型与测试
-
-[求解器](cord_debond/pullout.py) 用一维剪滞模型描述单根帘线，埋入端自由，另一端受拉。[界面模型](cord_debond/cohesive.py) 用双线性内聚律描述黏结和软化，库仑摩擦只作用于已损伤的部分。
-
-在这组[环境参数](cord_debond/environment.py)下，升温或提高相对湿度都会降低橡胶剪切模量、界面强度和断裂能。**这些系数用于演示，尚未针对特定胶料标定。** 要预测实际试样的抽出力，需先用对应材料的试验数据标定参数。
-
-运行[测试](tests)可检查界面本构、求解路径、环境响应、绘图和本地服务。
+## 运行测试与重生成 PDF 手册
 
 ```bash
-python -m pip install pytest
+python -m pip install -e ".[dev]"
 python -m pytest -q
+python -m cord_debond.verify
+```
+
+如需从源码重新生成图文版 PDF 手册 [docs/TireTire_Physical_Model_and_Verification.pdf](docs/TireTire_Physical_Model_and_Verification.pdf)（核心求解器与 Web 服务本身不依赖 Playwright）：
+
+```bash
+python -m pip install -e ".[pdf]"
+python -m playwright install chromium
+python scripts/build_model_pdf.py
 ```
