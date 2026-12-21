@@ -9,6 +9,8 @@ from cord_debond.environment import (
     effective_interface_pressure,
     make_pullout,
 )
+from cord_debond.extraction import Extraction, Withdrawal
+from cord_debond.identification import TailFit, identify_abrupt, identify_tail
 from cord_debond.layered import LayeredPullout, Specimen, TestRig
 from cord_debond.pullout import (
     CordPullout,
@@ -35,6 +37,13 @@ from cord_debond.radial import (
     radial_pressure_audit,
     thermal_mismatch_pressure,
 )
+from cord_debond.relaxation import (
+    BELT_PRONY,
+    TREAD_PRONY,
+    PronySeries,
+    RelaxationHistory,
+    RelaxationTest,
+)
 from cord_debond.tire_structure import (
     BeltEdgeDelamination,
     BeltPackageSpec,
@@ -44,20 +53,28 @@ from cord_debond.tire_structure import (
 )
 
 __all__ = [
+    "BELT_PRONY",
     "BeltEdgeDelamination",
     "BeltPackageSpec",
     "BilinearShearCohesive",
     "CompoundParameters",
     "CordPullout",
+    "Extraction",
     "ILLUSTRATIVE_COMPOUND",
     "LayeredPullout",
+    "PronySeries",
     "PulloutCurve",
     "RadialCoupling",
+    "RelaxationHistory",
+    "RelaxationTest",
     "ServiceCondition",
     "Specimen",
+    "TREAD_PRONY",
+    "TailFit",
     "TestRig",
     "TireSectionSpec",
     "TubelessTireSection",
+    "Withdrawal",
     "analyze_tire_structure",
     "annulus_radial_stiffness",
     "calibrate_compound",
@@ -68,6 +85,8 @@ __all__ = [
     "folded_equilibrium_slip",
     "folded_jump_threshold",
     "folded_softening_slip",
+    "identify_abrupt",
+    "identify_tail",
     "make_pullout",
     "matrix_compliance",
     "poisson_pressure_coefficient",

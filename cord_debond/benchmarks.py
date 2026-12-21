@@ -7,7 +7,17 @@ from math import pi
 
 import numpy as np
 
-from .layered import LayeredPullout, Specimen
+from .environment import (
+    CORD_MODULUS_PER_C,
+    ENERGY_PER_C,
+    REFERENCE_TEMPERATURE_C,
+    STIFFNESS_PER_C,
+    STRENGTH_PER_C,
+    ServiceCondition,
+)
+from .identification import identify_abrupt
+from .layered import LayeredPullout, Specimen, TestRig
+from .relaxation import PronySeries
 
 # Jiang et al., Polymers 14, 3098 (2022), Fig. 11, CC BY 4.0.
 # Approximate ordinate centres in the 1937 x 1660 publisher PNG. The 35 d
@@ -20,6 +30,47 @@ JIANG_Y = {
 
 # Li et al., Adv. Mater. Sci. Eng. (2019), Table 1, *experimental* column.
 BELT = ((50, 4422), (70, 5664), (80, 6807), (100, 8652))
+
+# Chen, Li & Liu, AIP Advances 12, 055305 (2022), CC BY 4.0.
+# Approximate marker centres, zero-based pixels; see MODEL.md for axes.
+# Different specimens from Li (2019). A = force / short embedment, N/mm.
+CHEN_Y4 = (60.8, 107.9, 125.0, 150.3, 155.3, 163.7, 180.4, 184.9)
+CHEN_X3 = (409, 387, 355, 325, 314, 302, 278, 263)
+CHEN_Y9C = (247.0, 280.0, 304.5, 320.0, 333.9, 344.0, 351.5)
+
+# X. Yang, University of Birmingham, Fig. 3.11. Approximate ordinate
+# medians for tread rubber at 20% and 10% strain, in the crop in MODEL.md.
+YANG_SECONDS = (5, 10, 15, 20, 30, 40, 50, 60, 80, 100, 125, 150, 175, 200,
+                250, 300, 350, 400, 450, 500, 550, 600, 675, 750, 825, 900, 950)
+YANG_20 = (389, 459, 486, 519, 551, 580, 596.5, 616, 638, 653, 669, 682, 693, 704,
+           716, 723, 735, 742, 754, 760, 761, 768, 771, 774, 784, 779, 784)
+YANG_10 = (460, 519, 562, 594, 625, 648, 661, 671, 694, 708, 714, 721, 731, 744,
+           757, 765, 771, 772, 775, 781, 787, 786, 793, 797, 803, 802, 807)
+
+
+def relaxation_comparison(red=YANG_20, blue=YANG_10):
+    """Fit odd 20% observations. The distinct 10% trace never enters any fit."""
+    time = np.array(YANG_SECONDS)
+    y = 1 - (np.array(red)-79)*0.3/854
+    other = 1 - (np.array(blue)-79)*0.3/854
+    fit = np.arange(len(time)) % 2 == 0
+    spectra = []
+    estimates = []
+    for n in range(1, 5):
+        series = PronySeries.fit(time[fit], y[fit], arms=n, grid=2.0**np.arange(11))
+        pred = series.retention(time)
+        estimates.append(pred.tolist())
+        spectra.append(dict(
+            fractions=series.fractions, times=series.times,
+            mae=float(np.mean(abs(pred[~fit]-y[~fit]))),
+            other_mae=float(np.mean(abs(pred-other))),
+        ))
+    rows = [
+        dict(x=int(t), actual=float(y[i]), other=float(other[i]), fit=bool(fit[i]),
+             prediction=estimates[2][i], estimates=[p[i] for p in estimates])
+        for i, t in enumerate(time)
+    ]
+    return dict(rows=rows, spectra=spectra, **_errors(rows))
 
 
 def _errors(rows):
@@ -79,6 +130,61 @@ def belt_comparison(observations=BELT):
         **_errors(rows),
         linear_mae=_errors([dict(r, prediction=r["linear"]) for r in rows])["mae"],
     )
+
+
+def h_comparison(holdout=CHEN_Y9C):
+    """Reconstruct eight ST1600 peaks, test seven separate mid-temperatures."""
+    rig = TestRig(free_length=20, support_length=50)
+    sample = Specimen(length=25, radius=2.5, outer_radius=6, fill=0.7,
+                      steel_e=210000, layer=0, strength=25)
+    # Infer both unknowns from calibration observations only. Neither an
+    # inferred modulus nor a temperature slope comes from Figure 9.
+    fit = {}
+    for t, y, x in zip(range(-30, 41, 10), CHEN_Y4, CHEN_X3, strict=True):
+        a = (216 - y) * 400 / 204.7
+        travel = 12.04 if t == 10 else (x - 44) * 20 / 464  # Fig. 5 zoom
+        model = identify_abrupt(sample, force=a * sample.length, travel=travel, rig=rig)
+        fit[t] = (a, travel, model.specimen)
+
+    # A second baseline keeps the project's illustrative environmental
+    # slopes, normalized to pass through the measured 0 C calibration.
+    ref = fit[0][2]
+    dt = REFERENCE_TEMPERATURE_C
+    demo = replace(
+        ref,
+        steel_e=ref.steel_e / (1 + CORD_MODULUS_PER_C * dt),
+        rubber_g=ref.rubber_g * np.exp(-STIFFNESS_PER_C * dt),
+        stiffness=ref.stiffness * np.exp(-STIFFNESS_PER_C * dt),
+        energy=ref.energy * np.exp(-ENERGY_PER_C * dt),
+        strength=ref.strength * np.exp(-STRENGTH_PER_C * dt),
+    )
+    checks = dict(zip(range(-25, 36, 10), holdout, strict=True))
+    rows = []
+    for t in range(-30, 41, 5):
+        if t in fit:
+            actual, travel, material = fit[t]
+            direct = actual
+        else:
+            a0, _, left = fit[t - 5]
+            a1, _, right = fit[t + 5]
+            material = replace(sample, rubber_g=(left.rubber_g + right.rubber_g) / 2,
+                               energy=(left.energy + right.energy) / 2)
+            direct = (a0 + a1) / 2
+            actual = 300 - 250 * (checks[t] - 223.1) / 137.6
+            travel = None
+        m = LayeredPullout(material, rig=rig)
+        baseline = LayeredPullout(demo, ServiceCondition(temperature_c=t), rig=rig)
+        rows.append(dict(
+            x=t, actual=actual, fit=t in fit, prediction=float(m.peak.force / m.L),
+            linear=direct, demo=float(baseline.peak.force / m.L),
+            observed_travel=travel, travel=float(m.peak.travel), rubber_g=material.rubber_g,
+            energy=material.energy, support_mm=float(m.peak.force * m.support_c),
+            single_travel=float(m.peak.travel - m.peak.force * m.support_c),
+        ))
+    return dict(rows=rows, **_errors(rows), **{
+        name + "_mae": _errors([dict(r, prediction=r[name]) for r in rows])["mae"]
+        for name in ("linear", "demo")
+    })
 
 
 def tire_comparison(temperature, markers):
@@ -222,6 +328,8 @@ def comparisons():
         "tire": tire,
         "tension": tension_comparison(),
         "belt": belt_comparison(),
+        "h": h_comparison(),
+        "relaxation": relaxation_comparison(),
         "tire_errors": _errors([r for group in tire for r in group["rows"]]),
     }
 

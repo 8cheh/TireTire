@@ -6,6 +6,7 @@ calls back into this process, so the curves are the same solver the tests use.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 from functools import lru_cache
@@ -22,7 +23,9 @@ from cord_debond.environment import (
     make_pullout,
     rubber_shear_modulus,
 )
+from cord_debond.identification_lab import identification_case
 from cord_debond.lab import lab_case
+from cord_debond.relaxation_lab import relaxation_case
 from cord_debond.pullout import (
     CordPullout,
     PulloutSolverError,
@@ -47,6 +50,8 @@ ASSETS = {
     "/classic": (PAGE.with_name("platform.html"), "text/html"),
     "/lab.css": (PAGE.with_name("lab.css"), "text/css"),
     "/lab.js": (PAGE.with_name("lab.js"), "text/javascript"),
+    "/relaxation.js": (PAGE.with_name("relaxation.js"), "text/javascript"),
+    "/identify.js": (PAGE.with_name("identify.js"), "text/javascript"),
 }
 NODES = 121
 HOST = "127.0.0.1"
@@ -243,14 +248,15 @@ class PlatformHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = self.path.split("?", 1)[0]
-        if path not in ("/api/solve", "/api/layers", "/api/tire_structure"):
+        if path not in ("/api/solve", "/api/layers", "/api/tire_structure",
+                        "/api/relaxation", "/api/identify"):
             self._send(404, b'{"error":"not found"}', "application/json")
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = -1
-        if length <= 0 or length > 4096:
+        if length <= 0 or length > (65536 if path == "/api/identify" else 4096):
             self._send(400, b'{"error":"request body is missing or too large"}', "application/json")
             return
         try:
@@ -259,6 +265,10 @@ class PlatformHandler(BaseHTTPRequestHandler):
                 result = lab_case(payload)
             elif path == "/api/tire_structure":
                 result = tire_structure_case(payload)
+            elif path == "/api/relaxation":
+                result = relaxation_case(payload)
+            elif path == "/api/identify":
+                result = identification_case(payload)
             else:
                 values = [
                     float(payload[k])
@@ -290,10 +300,24 @@ class PlatformHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def main() -> None:
-    server = ThreadingHTTPServer((HOST, PORT), PlatformHandler)
-    print(f"http://{HOST}:{PORT}", flush=True)
-    server.serve_forever()
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description="TireTire 单帘线抽出实验室")
+    parser.add_argument("--port", type=int, default=PORT, help="本机端口，填 0 自动分配")
+    parser.add_argument("--open-browser", action="store_true", help="启动后打开本机实验室")
+    args = parser.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        parser.error("端口超出范围")
+    with ThreadingHTTPServer((HOST, args.port), PlatformHandler) as server:
+        url = f"http://localhost:{server.server_port}"
+        print(url, flush=True)
+        if args.open_browser:
+            import webbrowser
+
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

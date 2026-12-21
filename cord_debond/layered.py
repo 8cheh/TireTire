@@ -8,7 +8,7 @@ See MODEL.md for the assumptions, jump criterion and validation envelope.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from math import acos, atan2, cos, cosh, exp, hypot, isfinite, log1p, pi, sin, sqrt, tanh
+from math import acos, atan2, cos, cosh, exp, expm1, hypot, isfinite, log1p, pi, sin, sqrt, tanh
 
 import numpy as np
 
@@ -63,16 +63,19 @@ class TestRig:
 
     free_ea (N) overrides the embedded EA for a separately measured taut cord.
     Zero uses the temperature-adjusted axial rigidity of the embedded segment.
+    A positive support_length (mm) adds the second, elastic embedment of an
+    H specimen. The gap between its blocks is counted once in free_length.
     """
 
     free_length: float = 0.0
     frame_compliance: float = 0.0
     free_ea: float = 0.0
+    support_length: float = 0.0
 
     def __post_init__(self):
-        for value in (self.free_length, self.frame_compliance, self.free_ea):
+        for value in (self.free_length, self.frame_compliance, self.free_ea, self.support_length):
             if not isfinite(value) or value < 0:
-                raise ValueError("外露长度、机架柔度和外露段轴向刚度须为非负有限数")
+                raise ValueError("外露长度、机架柔度、外露段轴向刚度和支承端埋长须为非负有限数")
 
     @classmethod
     def from_gauge_tests(cls, free_length, gauges, stiffness):
@@ -110,6 +113,20 @@ class State:
     force: float
     stage: str
     travel: float  # crosshead displacement, includes the external elastic extension
+
+
+def _slide_integrals(decay, x):
+    """Return A = integral(exp(-decay*z)) and B = integral(A), both from 0 to x."""
+    if decay == 0:
+        return x, 0.5 * x * x
+    t = decay * x
+    scalar = not np.ndim(x)
+    a = -(expm1(-t) if scalar else np.expm1(-t)) / decay
+    # x - A loses significant digits near a short contact or small Poisson ratio.
+    if scalar and t >= 0.01:
+        return a, (x - a) / decay
+    series = x * x * (0.5 + t * (-1/6 + t * (1/24 + t * (-1/120 + t * (1/720 - t/5040)))))
+    return a, series if scalar else np.where(t < 0.01, series, (x - a) / decay)
 
 
 def _first_zero(func, hi):
@@ -156,9 +173,6 @@ class LayeredPullout:
         self.rig = rig or TestRig()
         self.free_c = self.rig.free_length / (self.rig.free_ea or self.EA)
         self.frame_c = self.rig.frame_compliance / 1000
-        self.external_c = self.free_c + self.frame_c
-        if not isfinite(self.external_c * self.EA):
-            raise ValueError("加载系统柔度超出数值范围")
         # Same force per axial length in each annulus, referenced to steel area.
         mid = s.radius + s.layer
         self.ca = s.radius * log1p(s.layer / s.radius) / (s.layer_g * shear)
@@ -201,21 +215,64 @@ class LayeredPullout:
             self.omega = 0.0
         else:
             self.omega = sqrt(self.q * (self.tau - self.residual) / (self.uf - self.u0))
-        if not isfinite(self.beta * self.L) or self.beta * self.L > 300:
+        if not isfinite(self.beta * self.L) or self.beta * max(self.L, self.rig.support_length) > 300:
             raise ValueError("长度超过当前剪滞模型的数值范围")
         self.initial_stiffness = self.EA * self.beta * tanh(self.beta * self.L)
+        # The remote embedment carries the same force in series. Its end
+        # compliance comes from a free-tip shear-lag solution, not L / EA.
+        self.support_c = 0.0
+        if self.rig.support_length:
+            support_k = self.EA * self.beta * tanh(self.beta * self.rig.support_length)
+            if support_k <= 0:
+                raise ValueError("支承端埋长过小")
+            self.support_c = 1 / support_k
+        self.external_c = self.free_c + self.frame_c + self.support_c
+        if not isfinite(self.external_c * self.EA):
+            raise ValueError("加载系统柔度超出数值范围")
         self.apparent_stiffness = 1 / (1 / self.initial_stiffness + self.external_c)
         self.onset = self.elastic(self.u0)
         self.stop = 1.0 if self.jump else 2.0
         turn = _first_zero(lambda x: self._sensitivity(x)[0], 1.0)
         self.peak_progress = _first_zero(lambda x: self._sensitivity(x)[1], turn)
         self.limit = self.stop if turn == 1.0 else turn
+        if turn == 1.0 and not self.jump and self.gmc_lambda:
+            self.limit = self._late_fold()
         self.fold = self.front(self.limit)
         self.peak = self.front(self.peak_progress)
+        if self.support_c * self.peak.force >= self.u0 * (1 - 1e-12):
+            raise ValueError(
+                "支承端可能在试验端峰值前或同时损伤，无法假定其保持弹性。"
+                "请核对两端埋长，双端损伤需另建模型"
+            )
         self.landing = None
         if self.limit < self.stop and self.front(self.stop).travel > self.fold.travel:
             # Pressure may leave a partially softened stable branch after the jump.
-            self.landing = self._invert(self.fold.travel, 1.0, self.stop)
+            self.landing = self._invert(self.fold.travel, max(1.0, self.limit), self.stop)
+
+    def _late_fold(self):
+        """First loss of displacement stability after the intact length reaches zero."""
+        w, lam = self.omega, self.gmc_lambda
+        # As the free tip softens, theta = w*b decreases. Sliding starts
+        # either at b=L or with a pre-existing wake at progress=1.
+        start = min(w * self.L, acos(self.residual / self.tau))
+        threshold = atan2(w, lam)
+        c_ext = self.EA * self.external_c
+        if start > threshold:
+            # Zero pressure at b. D' has the sign of the following expression,
+            # decreasing up to the point where pressure becomes positive again.
+            def tangent(delta):
+                theta = start - delta
+                return theta + sin(theta) * cos(theta) - w * (self.L + c_ext)
+
+            if tangent(start - threshold) >= 0:
+                return self.stop
+            angle = start - _first_zero(tangent, start - threshold)
+        elif start == w * self.L and c_ext * (w * sin(start) + lam * cos(start)) > cos(start):
+            # The one-sided tangent can change sign at first sliding.
+            angle = start
+        else:
+            return self.stop
+        return max(1.0, 1 + (self.tau - self.residual / cos(angle)) / (self.tau - self.residual))
 
     def _slide_transfer(self, u_b, v_b, x):
         """Transfer (u, v = u', traction) across sliding length x (scalar or ndarray).
@@ -231,20 +288,12 @@ class LayeredPullout:
             v = v_b + acc * x
             t = np.full_like(x, self.residual, dtype=float) if np.ndim(x) else self.residual
             return u, v, t
-        n_sat = self.base_pressure / self.poisson_coeff
-        n_b = self.EA * v_b
-        if n_b >= n_sat:
-            u = u_b + v_b * x
-            v = np.full_like(x, v_b, dtype=float) if np.ndim(x) else v_b
-            t = np.zeros_like(x, dtype=float) if np.ndim(x) else 0.0
-            return u, v, t
+        # Integrate increments from the front. Avoid subtracting two large
+        # saturation forces when the pressure coefficient tends to zero.
+        t_b = max(0.0, self.residual - lam * v_b / self.q)
+        a, b = _slide_integrals(lam, x)
         ex = np.exp(-lam * x) if np.ndim(x) else exp(-lam * x)
-        diff = n_sat - n_b
-        n_x = n_sat - diff * ex
-        u = u_b + (n_sat * x - (diff / lam) * (1.0 - ex)) / self.EA
-        v = n_x / self.EA
-        t = (lam / self.P) * diff * ex
-        return u, v, t
+        return u_b + v_b * x + self.q * t_b * b, v_b + self.q * t_b * a, t_b * ex
 
     def _state(self, a, b, start, slope, end, force, stage):
         return State(a, b, start, slope, end, force, stage, end + self.external_c * force)
@@ -252,13 +301,16 @@ class LayeredPullout:
     def elastic(self, u):
         if not 0 <= u <= self.u0:
             raise ValueError("位移超出弹性段")
+        # Match the operation order of front(0). When failure is immediate,
+        # even one ulp of travel would put the two states on different sides.
+        slope = self.beta * u * tanh(self.beta * self.L)
         return self._state(
             self.L,
             self.L,
             u,
-            self.beta * u * tanh(self.beta * self.L),
+            slope,
             u,
-            self.EA * self.beta * u * tanh(self.beta * self.L),
+            self.EA * slope,
             "elastic",
         )
 
@@ -306,27 +358,34 @@ class LayeredPullout:
         Transfer the linearized field through each zone. On the continuous
         branch cancel the common positive factor L*u'(a) before a -> 0.
         """
-        if self.gmc_lambda > 0.0:
-            eps = 1.0e-7
-            x_lo = max(0.0, x - eps)
-            x_hi = min(1.0, x + eps)
-            s_lo = self.front(x_lo)
-            s_hi = self.front(x_hi)
-            span = x_hi - x_lo
-            return (s_hi.travel - s_lo.travel) / span, (s_hi.force - s_lo.force) / span
         st = self.front(x)
-        # dD = dU + C_ext dF. The extra length is only in the tangent:
-        # the grips and the free segment transfer no interfacial shear.
-        tail = self.L - st.b + self.EA * self.external_c
+        length = self.L - st.b
         if self.jump:
+            du = st.slope
             dv = self.q * (self.residual - self.K * self.u0 / cosh(self.beta * st.a) ** 2)
-            return st.slope + dv * tail, dv
-        w = self.omega
-        angle = w * (st.b - st.a)
-        j = self.beta * tanh(self.beta * st.a)
-        du = cos(angle) + j * sin(angle) / w
-        dv = j * cos(angle) - w * sin(angle)
-        return du + dv * tail, dv
+        else:
+            w = self.omega
+            angle = w * (st.b - st.a)
+            j = self.beta * tanh(self.beta * st.a)
+            du = cos(angle) + j * sin(angle) / w
+            dv = j * cos(angle) - w * sin(angle)
+        # At a moving front u(b) is fixed. The acceleration switches from
+        # q*h to max(q*h - lambda*v_b, 0) as a slice enters the sliding wake.
+        # Differentiate this switch before propagating the tangent to L.
+        # Before sliding begins the ordinary softening tangent applies, even
+        # at x=1 where finite differences can lose the sign of both derivatives.
+        decay = self.gmc_lambda
+        if decay and (self.jump or length > 0):
+            v_b = st.slope if self.jump else self._soft(st.start, st.slope, st.b - st.a)[1]
+            if decay * v_b >= self.q * self.residual:
+                dv -= (self.q * self.residual / v_b) * du
+                decay = 0.0  # contact pressure is already clamped at zero
+            else:
+                dv -= decay * du
+            transfer = _slide_integrals(decay, length)[0]
+            dv_end = dv * exp(-decay * length)
+            return du + dv * transfer + self.EA * self.external_c * dv_end, dv_end
+        return du + dv * (length + self.EA * self.external_c), dv
 
     def _invert(self, end, lo, hi):
         """Locate the stable crossing bracketed by a lower and upper displacement."""
@@ -441,6 +500,30 @@ class LayeredPullout:
             "traction": t,
             "axial": self.EA * v,
             "softening": progress,
+        }
+
+    def support_fields(self, point, z):
+        """Intact H-side magnitudes, from its buried tip toward the gap."""
+        length = self.rig.support_length
+        if not length:
+            raise ValueError("单端试样没有支承胶块")
+        z = np.asarray(z, float)
+        if not np.all(np.isfinite(z) & (z >= 0) & (z <= length)):
+            raise ValueError("坐标须落在支承端埋长内")
+        end = self.support_c * point.force
+        if not 0 <= end < self.u0:
+            raise ValueError("支承端已超出完好段")
+        amplitude = end / cosh(self.beta * length)
+        u = amplitude * np.cosh(self.beta * z)
+        t = self.K * u
+        return {
+            "displacement": u,
+            "slip": t / self.k,
+            "layer": self.ca * t,
+            "rubber": self.cm * t,
+            "traction": t,
+            "axial": self.EA * self.beta * amplitude * np.sinh(self.beta * z),
+            "softening": np.zeros_like(z),
         }
 
     def work_density(self, slip):
