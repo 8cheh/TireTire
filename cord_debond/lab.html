@@ -6,12 +6,14 @@
 <title>TireTire · 帘线脱粘实验室</title>
 <link rel="stylesheet" href="/lab.css">
 <script src="/lab.js" defer></script>
+<script src="/relaxation.js" defer></script>
+<script src="/identify.js" defer></script>
 </head>
 <body>
 <header><div class="wrap top">
   <div class="brand"><svg viewBox="0 0 40 40" width="36" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14 20 5l16 9-16 9z"/><path d="m4 21 16 9 16-9M4 28l16 9 16-9"/></g></svg>TireTire</div>
-  <nav><button aria-pressed="true" id="labTab">抽出试验</button><button aria-pressed="false" id="tireTab">整胎与带束脱层</button><button aria-pressed="false" id="dataTab">文献对照</button><a href="/classic">经典求解器 ↗</a></nav>
-  <span class="tag">SHEAR LAG &nbsp; / &nbsp; 03</span>
+  <nav><button aria-pressed="true" id="labTab">抽出试验</button><button aria-pressed="false" id="tireTab">整胎与带束脱层</button><button aria-pressed="false" id="holdTab">保持试验</button><button aria-pressed="false" id="dataTab">文献对照</button><a href="/classic">经典<span>求解器</span> ↗</a></nav>
+  <span class="tag">SHEAR LAG &nbsp; / &nbsp; 04</span>
 </div></header>
 <main class="wrap">
 <section id="lab">
@@ -24,6 +26,9 @@
     <select id="preset" aria-label="示例工况">
       <option value="demo">基准 · 含黏合胶层</option>
       <option value="fixture">试验机 · 外露 50 mm</option>
+      <option value="double">H 形试样 · 25 / 50 mm</option>
+      <option value="exit">有限抽出 · 接触缩短</option>
+      <option value="limit">帘线拉力上限 · 600 N</option>
       <option value="bare">直接黏结 · 无额外胶层</option>
       <option value="press">加压 · 摩擦滑移</option>
       <option value="brittle">低断裂能 · 界面突跳</option>
@@ -37,19 +42,25 @@
         <option value="2">开启（外壁自由 Lamé）</option>
       </select>
     </label>
+    <label class="check"><input name="finite" type="checkbox">整段脱粘后算到完全抽出</label>
     <div class="submit"><div id="message" role="status"></div><button class="primary" id="run">计算抽出曲线 →</button></div>
-    <p class="note">预设为示意参数（未按单一胶料标定）。界面压力指帘线表面法向压力，可开启 Lamé 径向耦合计入泊松收缩与热失配附加压力。</p>
+    <p class="note">预设仅供演示。压力指帘线表面法向压力。可开启径向耦合，计入泊松收缩与热失配。支承埋长填 0 表示单端。极限拉力填 0 表示未知。</p>
   </form>
   <div class="stack" id="results">
     <div class="metrics card" id="metrics"></div>
     <div class="charts">
       <article class="card graph">
         <div class="between"><h2>抽出力与位移</h2><span class="pill" id="stage"></span></div>
-        <div class="legend"><span>当前试样</span><span id="refLabel" hidden>已固定</span><span class="dot">峰值</span></div>
+        <div class="between line-tools">
+          <div class="legend"><span>当前试样</span><span id="refLabel" hidden>已固定</span><span class="dot" id="peakLabel">峰值</span></div>
+          <div class="switch" id="rangeTools" hidden>
+            <button id="zoom" aria-pressed="true">峰值附近</button><button id="full" aria-pressed="false">全行程</button>
+          </div>
+        </div>
         <div id="forcePlot" class="plot interactive"></div>
         <div class="between read"><output id="cursor"></output><span id="step"></span></div>
         <input id="slider" type="range" min="0" max="1" value="0" aria-label="选择加载步">
-        <div class="between shortcuts"><button id="prev" aria-label="上一步">←</button><button id="onset">起始损伤</button><button id="peak">峰值</button><button id="last">末步</button><button id="next" aria-label="下一步">→</button></div>
+        <div class="between shortcuts"><button id="prev" aria-label="上一步">←</button><button id="onset">起始损伤</button><button id="peak">峰值</button><button id="jumpTo" hidden>突跳</button><button id="half" hidden>半程</button><button id="last">末步</button><button id="next" aria-label="下一步">→</button></div>
       </article>
       <article class="card cut">
         <div class="between"><h2>试样横截面</h2><span class="muted">示意</span></div>
@@ -59,18 +70,56 @@
       </article>
     </div>
     <article class="card rig-info" id="rigInfo"></article>
+    <article class="card specimen" id="specimenCard" hidden>
+      <div class="between"><h2 id="geometryTitle">传力路径</h2><span class="muted">纵剖示意 · 分段比例</span></div>
+      <div id="longitudinal"></div>
+      <div id="contactInfo"></div>
+      <p id="modelWarning"></p>
+    </article>
     <article class="card">
-      <div class="between"><h2>沿埋入长度的分布</h2><div class="actions"><button id="profileExport" class="flat" disabled>导出此步 ↓</button>
+      <div class="between"><h2>沿帘线的分布</h2><div class="actions">
+      <div id="sideTools" class="switch" hidden><button id="trial" aria-pressed="true">试验端</button><button id="support" aria-pressed="false">支承端</button></div>
+      <button id="profileExport" class="flat" disabled>导出此步 ↓</button>
       <select id="field" aria-label="分布物理量"><option value="traction">界面剪应力 · MPa</option><option value="slip">界面滑移 · mm</option><option value="axial">帘线轴力 · N</option><option value="displacement">帘线位移 · mm</option><option value="softening">软化进度 · 0–1</option></select></div></div>
       <div class="zoneNames" id="zoneNames"></div>
       <div id="fieldPlot" class="plot wide"></div>
-      <div class="between read"><span>自由端</span><span id="balance"></span><span>抽出端 →</span></div>
+      <div class="between read"><span>埋入尖端</span><span id="balance"></span><span id="loadedEnd">抽出端 →</span></div>
     </article>
+    <details class="card" id="identifyPanel"><summary>从试验数据反演参数</summary>
+      <p>采用上一次计算成功的几何、材料与装置参数。只在本机计算。两种反演均假定压力恒定，请先关闭径向耦合，再确认所选分支与实际失效过程一致。</p>
+      <form id="fitForm">
+        <div class="between">
+          <select id="method" aria-label="反演方法">
+            <option value="tail">降力尾段 · 反演残余剪应力</option>
+            <option value="peak">近似线性至峰值 · 反演模量与断裂能</option>
+          </select>
+          <button type="button" class="flat" id="useComputed">用当前模拟值自检</button>
+        </div>
+        <div id="fitTail">
+          <p>粘贴横梁位移（mm）和力（N），一行一对，逗号或制表符分隔。只取已经整段滑动且仍在接触的降力数据。支持直接粘贴本页有限抽出的 CSV，自动筛选抽离阶段。</p>
+          <textarea id="fitRows" rows="5" aria-label="横梁位移和力" placeholder="travel_mm,force_N"></textarea>
+          <p>至少 3 点。达到 5 点时，保留偶数序号的点检查误差。压力和摩擦系数不能分别识别。</p>
+        </div>
+        <div id="fitPeak" hidden>
+          <p>仅用于峰值与等功突跳起点重合的情形。请先独立确定帘线刚度、试验机柔度、界面强度及摩擦应力。有明显峰前软化或滑夹时不适用。</p>
+          <div class="actions"><label>峰值力 · N<input id="fitForce" type="number" min="0" step="any"></label>
+            <label>横梁位移 · mm<input id="fitTravel" type="number" min="0" step="any"></label></div>
+        </div>
+        <div class="actions fit-actions"><button id="identify" class="primary">反演参数</button><span role="status" id="fitMessage"></span></div>
+      </form>
+      <div id="fitResult" hidden><div id="fitValues" class="rig-info"></div><p id="fitNotes"></p>
+        <div id="fitPlot" class="plot wide"></div>
+        <button id="applyFit" hidden>填入材料参数并重新计算</button>
+        <button id="fitExport" hidden>导出残差 CSV ↓</button>
+      </div>
+    </details>
     <details class="card"><summary>查看模型参数与适用范围</summary>
     <div id="properties"></div><p>默认求解器沿完好、软化、滑移三段传递轴力和位移。局部回折时按等功条件选择突跳，整体回折时在相同横梁位移处切换分支。图中竖向虚线标注突跳，滑块可分别选取两侧。</p>
-    <p>外露段按已拉直的弹性帘线处理。外露段 EA 填 0 时沿用埋入段刚度。机架柔度包含夹具，按每千牛的位移填写。外露长度和机架柔度均为 0 时，横梁位移等于抽出端位移。</p>
+    <p>外露段按已拉直的弹性帘线处理。外露段 EA 填 0 时沿用埋入段刚度。机架柔度包含夹具，按每千牛的位移填写。单端试样的外露长度和机架柔度均为 0 时，横梁位移等于抽出端位移。</p>
     <p>突跳释放量是同一横梁位置上两个状态的功差，已扣除模型中的界面耗功。它不是断裂能，也不提供断裂速度。</p>
-    <p>胶层表示可选的黏合胶，化学反应层归入内聚律。模型忽略钢丝扭转、橡胶黏弹性、疲劳和大变形接触缩短。卸载、再加载或回弹路径请使用<a href="/classic">经典求解器</a>。</p></details>
+    <p>H 形试样的两端采用相同材料。支承端保持弹性，间隙只计一次。两端都可能损伤时停止求解。极限拉力须由同种帘线拉伸试验给出，达到该值即停止，不推算断裂后的载荷。</p>
+    <p>有限抽出采用两阶段近似。从整段刚脱粘的平衡态起扣减名义接触长度，摩擦系数保持恒定。开启径向耦合后，接触压力沿帘线变化。模型未修正此前的接触迁移。脱离接触区域的界面滑移留空。关闭此选项保留固定接触长度。</p>
+    <p>胶层表示可选的黏合胶，化学反应层归入内聚律。主曲线忽略钢丝扭转、橡胶黏弹性和疲劳。卸载或反向摩擦请使用<a href="/classic">经典求解器</a>。</p></details>
   </div>
   </div>
 </section>
@@ -115,12 +164,63 @@
     </div>
   </div>
 </section>
+<section id="holdLab" hidden>
+  <div class="heading">
+    <div><h1>起裂前的应力松弛</h1><p id="holdSample">沿用抽出试验最近一次算出的试样与装置</p></div>
+    <div class="actions"><button id="editSample">调整试样</button><button id="holdExport" disabled>导出 CSV ↓</button></div>
+  </div>
+  <div class="layout">
+    <form class="card" id="holdInputs">
+      <h2>加载与保持</h2>
+      <label>横梁行程 · mm<input type="number" step="any" min="0.000001" name="travel" value="0.05" required></label>
+      <label>匀速加载 · s<input type="number" step="any" min="0.000001" name="ramp" value="2" required></label>
+      <label>恒位移保持 · s<input type="number" step="any" min="0.000001" name="hold" value="600" required></label>
+      <h3>主体橡胶松弛谱</h3>
+      <select id="spectrum" name="spectrum" aria-label="松弛谱">
+        <option value="belt">带束层胶 · 文献两支路</option>
+        <option value="tread">胎面胶 · 文献两支路</option>
+        <option value="yang1">胎面胶 · 读图拟合一支路</option>
+        <option value="yang2">胎面胶 · 读图拟合两支路</option>
+        <option value="yang3">胎面胶 · 读图拟合三支路</option>
+        <option value="yang4">胎面胶 · 读图拟合四支路</option>
+        <option value="custom">自定义松弛谱</option>
+      </select>
+      <div id="customSpectrum" hidden>
+        <label>松弛份额 g<input name="fractions" value="0.092, 0.104"></label>
+        <label>时间常数 · s<input name="times" value="7.089, 253.51"></label>
+        <p class="note">按相同顺序用逗号分隔。各项须为正，份额之和小于 1。</p>
+      </div>
+      <div class="submit"><div role="status" id="holdMessage"></div><button id="holdRun" class="primary">计算松弛曲线 →</button></div>
+      <p class="note">在完好界面下单独做一次加载。沿用主体胶瞬时模量，只替换归一化松弛谱。时间常数未作温度平移。</p>
+    </form>
+    <div class="stack" id="holdResults" hidden>
+      <article class="metrics card" id="holdMetrics"></article>
+      <article class="card">
+        <div class="between"><h2>保持阶段的拉力</h2><span class="pill" id="holdStage"></span></div>
+        <div class="legend"><span>黏弹性试样</span><span class="ghost">相同瞬时刚度的弹性试样</span></div>
+        <div id="holdPlot" class="plot interactive"></div>
+        <div class="between read"><output id="holdCursor"></output><span id="holdEnergy"></span></div>
+        <input id="holdSlider" type="range" min="0" max="100" value="100" aria-label="保持阶段采样时刻">
+        <div id="holdDetails" class="rig-info"></div>
+      </article>
+      <article class="card">
+        <div class="between"><h2>加载阶段与松弛参数</h2><button class="flat" id="viewSpectra">对照实测曲线 →</button></div>
+        <div class="comparison">
+          <div id="rampPlot" class="plot wide"></div>
+          <div><div id="spectrumTable"></div><p id="spectralSource" class="caption"></p></div>
+        </div>
+        <p id="holdCheck"></p>
+        <p>匀速拉至给定行程后锁定横梁。橡胶松弛时外露段回缩，试样端位移仍可能变化。预设松弛谱来自其他胶料，无法据此预测峰值、断裂时间或疲劳寿命。</p>
+      </article>
+    </div>
+  </div>
+</section>
 <section id="data" hidden>
   <div class="heading"><div><h1>文献对照</h1><p>独立于当前试样的固定算例 · 仅用留出点计算误差</p></div>
   <button id="sampleExport" disabled>导出对照 CSV ↓</button></div>
   <div class="card" id="compare">
     <div class="between"><h2 id="study">载入实测数据…</h2>
-    <select id="dataset" aria-label="对照数据"><option value="30">轮胎 · 30 °C 浸泡</option><option value="60">轮胎 · 60 °C 浸泡</option><option value="90">轮胎 · 90 °C 浸泡</option><option value="cord">裸帘线 · 拉伸刚度</option><option value="belt">输送带 · 不同埋长</option></select></div>
+    <select id="dataset" aria-label="对照数据"><option value="h">H 形试样 · 不同温度</option><option value="relaxation">胎面胶 · 松弛支路</option><option value="30">轮胎 · 30 °C 浸泡</option><option value="60">轮胎 · 60 °C 浸泡</option><option value="90">轮胎 · 90 °C 浸泡</option><option value="cord">裸帘线 · 拉伸刚度</option><option value="belt">输送带 · 不同埋长</option></select></div>
     <div class="metrics" id="scores"></div>
     <div class="comparison"><div>
       <div class="legend"><span id="modelLegend">模型</span><span id="singleLegend" hidden>单刚度</span><span class="dot">留出实测</span><span class="ring">标定实测</span></div>
@@ -130,5 +230,5 @@
     <div class="caption" id="source"></div>
   </div>
 </section>
-<footer>TireTire &nbsp; / &nbsp; 单帘线剪滞模型 <a href="https://github.com/8cheh/TireTire">GitHub ↗</a></footer>
+<footer>TireTire &nbsp; / &nbsp; 帘线抽出与带束脱层 <a href="https://github.com/8cheh/TireTire">GitHub ↗</a></footer>
 </main></body></html>

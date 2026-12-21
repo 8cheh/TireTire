@@ -95,4 +95,54 @@ label input{width:92px}#compare{padding:13px}.actions button,select{font-size:13
 #tireInputs details{border-bottom:1px solid var(--line);padding:10px 0}
 #tireInputs .submit{position:static;padding:12px 0 6px}
 #tireMessage:not(:empty){font-size:13px;color:#a13e15;margin-bottom:9px}
+.check{justify-content:flex-start;gap:8px;cursor:pointer}
+.check input{width:16px;height:16px;margin:0}
+.line-tools{margin-top:12px;gap:5px}
+.line-tools .legend{margin-top:0}
+.switch{display:inline-flex;border:1px solid #d2dfe2;border-radius:7px;padding:2px;background:#f3f7f8}
+.switch button{font-size:12px;border:0;background:transparent;padding:4px 9px;color:var(--muted);border-radius:5px}
+.switch button[aria-pressed=true]{background:white;color:var(--teal);font-weight:650;box-shadow:0 1px 3px #294e5926}
+#longitudinal{margin:8px 0 4px}#longitudinal svg{display:block;width:100%}
+#contactInfo{display:flex;flex-wrap:wrap;gap:10px 24px;padding:11px 0 4px;border-top:1px solid var(--line)}
+#contactInfo>div{display:flex;align-items:center;gap:8px;font-size:13px}
+#contactInfo span,#contactInfo small{color:var(--muted);font-weight:400}
+.empty{height:100%;display:grid;place-items:center;background:#f5f8fa;border-radius:8px}
+.shortcuts{flex-wrap:wrap}
+#table{max-height:430px;overflow:auto}
+#table thead{position:sticky;top:0;background:#fff}
+#zoneNames span:only-child:before{background:var(--teal)}
+#zoneNames.tail span:first-child:before{background:var(--orange)}
+#zoneNames.tail span:last-child:before{background:#9eafb9}
+#holdInputs select{width:100%;min-width:0;font-size:13px;padding:8px}
+#holdInputs h3{border-top:1px solid var(--line);padding-top:16px}
+#customSpectrum label{display:block}
+#customSpectrum input{width:100%;margin-top:4px;text-align:left}
+#holdMessage:not(:empty){color:#a13e15;margin-bottom:10px;font-size:13px}
+#holdSlider{width:100%;margin:12px 0}
+#holdDetails{padding:14px 16px;border-radius:8px}
+#holdCheck{border-top:1px solid var(--line);padding-top:12px}
+#spectralSource{font-size:12px;border:none;margin:0}
+.legend .ghost:before{border-top:2px dashed #8395ac;background:none;height:0}
+#rampPlot{height:210px}
+@media(max-width:600px){
+.top{height:auto;flex-wrap:wrap;padding-top:9px;gap:4px}
+.top nav{width:100%;justify-content:space-between;gap:4px;height:40px;white-space:nowrap}
+.top nav button,.top nav a{font-size:12px}
+.top .brand{font-size:17px}
+#tireProperties{grid-template-columns:1fr}
+}
+@media(max-width:390px){.top nav a span{display:none}.top nav button,.top nav a{font-size:11px}}
+#table:has(.prony){max-height:none}
+#table .prony td:first-child{color:var(--teal)}
+#table:has(table th:nth-child(5)){max-height:none}
+#table:has(table th:nth-child(5)) :is(td,th){padding-top:5px;padding-bottom:5px}
+#fitForm{margin-top:14px}#fitForm select{min-width:0;max-width:100%}
+#fitRows{box-sizing:border-box;margin:9px 0 0;padding:10px;font:13px/1.5 Consolas,monospace;color:var(--ink);width:100%;max-width:100%;border:1px solid #cdd9df;border-radius:8px;resize:vertical}
+#fitPeak label{gap:8px}#fitPeak input{width:126px}
+.fit-actions{margin:14px 0}.fit-actions .primary{width:auto;padding:9px 24px}
+#fitMessage{color:#a13e15;font-size:13px}
+#fitValues{padding:14px 16px;border-radius:8px}
+#fitResult button{margin-top:10px}
+#fitNotes{margin-top:10px}
+@media(max-width:450px){.shortcuts button{padding:6px}.actions .switch button{font-size:11px}.legend{gap:10px}}
 @media(max-width:600px){.rig-info{grid-template-columns:1fr;gap:8px}.rig-info div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}.rig-info b{font-size:14px}}

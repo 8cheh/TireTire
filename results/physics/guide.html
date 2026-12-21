@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>TireTire · 帘线抽出建模与验证</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--ink:#102d3b;--muted:#486270;--light:#deeaed;--teal:#007972;--warm:#bb4b28;--wash:#eef7f5}
+*{box-sizing:border-box}body{margin:0;background:#e4ecee;color:var(--ink);font:14px/1.67 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.page{background:white;position:relative;padding:12mm 15mm 14mm;margin:14px auto;width:210mm;min-height:296.5mm;box-shadow:0 4px 18px #122d4012}
+header,footer,.row,.pair,.stats,.legend{display:flex;align-items:center;justify-content:space-between;gap:14px}
+header{padding-bottom:10px;border-bottom:2px solid var(--ink);font-size:12px;letter-spacing:1.4px;color:var(--muted);margin-bottom:26px}
+header b{font:bold 19px Arial;color:var(--ink);letter-spacing:.1px}header b span{color:var(--teal)}
+footer{position:absolute;bottom:9mm;left:15mm;right:15mm;font-size:11px;color:var(--muted);padding-top:8px;border-top:1px solid #cad9dc}
+footer b{letter-spacing:1px;color:var(--ink);font:600 13px Arial}h1,h2,h3,p,figure{margin:0}h1{font-size:30px;letter-spacing:-.5px;line-height:1.35;margin:2px 0 12px}
+h2{font-size:18px;margin:21px 0 6px;line-height:1.5}h3{font-size:14px;margin:2px 0 4px}
+strong,a,.teal{color:var(--teal)}a{text-underline-offset:3px}p{margin-bottom:8px}p.lead{font-size:15.5px;margin-bottom:18px;color:#24485a}
+.kicker{color:var(--teal);font:700 11px/1.6 Arial;letter-spacing:1.6px;margin-bottom:6px}.stats{margin:17px 0 19px;background:var(--wash);border-top:2px solid var(--teal);padding:15px 16px 14px;gap:0}
+.stats>div{flex:1;border-right:1px solid #bfded9;padding-left:16px}.stats>div:first-child{padding-left:0}.stats>div:last-child{border:none}
+.stats small,.note,figcaption,.legend,.source{font-size:12px;color:var(--muted)}.stats b{display:block;font:600 26px/1.4 Arial;color:var(--teal)}.stats em{font:500 13px Arial;color:var(--muted);margin-left:4px}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;margin:8px 0 10px}th,td{padding:7px 9px;border-bottom:1px solid var(--light)}th{background:#eff4f6;color:#335163;font-weight:600}td:first-child,th:first-child{text-align:left}
+table.left td,table.left th{text-align:left}td b{color:var(--teal)}
+.chart svg,figure svg{width:100%;display:block}figure{margin:6px 0 10px}figcaption{margin:4px 0;line-height:1.6}
+.legend{justify-content:flex-start;flex-wrap:wrap;gap:6px 18px;margin:4px 0 1px}.legend span:before{content:"";display:inline-block;width:18px;border-top:3px solid var(--teal);margin:0 7px 3px 0}.legend .grey:before{border-color:#7690a4;border-top-style:dashed}.legend .dot:before{border-top:0;width:8px;height:8px;border-radius:50%;background:var(--warm);margin-bottom:1px}
+.call{border-left:3px solid var(--teal);padding:10px 14px;background:var(--wash);margin:14px 0 8px}.call p:last-child{margin:0}
+.source{margin-top:13px;border-top:1px solid var(--light);padding-top:9px;line-height:1.65}.source p{margin:2px 0}
+.calc{font-family:Cambria,"Times New Roman",serif;font-size:19px;letter-spacing:.4px;margin:10px 0 14px;text-align:center;background:#f2f6f7;padding:9px 6px}
+.pair>div{flex:1;min-width:0}.pair{align-items:flex-start;gap:22px}.pair h2{margin-top:12px}.pair p{font-size:13px}.warm{color:var(--warm)}
+ul{padding-left:21px;margin:6px 0}li{margin-bottom:4px}li::marker{color:var(--teal)}code{font-size:12px;font-family:Consolas,monospace;background:#f3f6f7;padding:1px 4px}
+.slider{display:flex;align-items:center;gap:16px;color:var(--teal);font-size:13px;font-weight:600;margin:6px 0 8px}.slider input{flex:1;min-width:80px;accent-color:var(--teal)}.slider output{min-width:155px;text-align:right}
+@page{size:A4;margin:0}@media print{body{background:white;-webkit-print-color-adjust:exact;print-color-adjust:exact}.page{margin:0;height:296.5mm;min-height:0;box-shadow:none;break-after:page}.page:last-of-type{break-after:auto}.slider{display:none}.screenOnly{display:none}}
+@media screen and (max-width:810px){.page{width:100%;padding:24px 5vw 72px;min-height:auto;margin:0 0 10px}footer{left:5vw;right:5vw;bottom:14px}h1{font-size:24px}header{font-size:10px;letter-spacing:0}
+.stats{padding:10px 7px;flex-wrap:wrap}.stats>div{min-width:90px;padding:0 5px}.stats em{margin:2px}.stats b{font-size:19px}.stats small{font-size:10px}
+th,td{font-size:11px;padding:6px 4px}.pair{display:block}.slider{flex-wrap:wrap;gap:5px}.calc{font-size:15px}.chart{overflow:auto}.chart svg{min-width:490px}}
+@media print{
+  header{margin-bottom:20px}h2{margin-top:16px}
+  .page:nth-of-type(3) td,.page:nth-of-type(3) th{padding-top:3.2px;padding-bottom:3.2px}
+  .page:nth-of-type(3) .stats{padding:7px 14px;margin:10px 0}
+  .page:nth-of-type(3) .call{margin:8px 0;padding:6px 12px}
+  .page:nth-of-type(3) .source{margin-top:8px;padding-top:5px}
+  .page:nth-of-type(4) .call{margin-top:8px}
+  .page:nth-of-type(4) td,.page:nth-of-type(4) th{padding-top:5px;padding-bottom:5px}
+}
+</style></head><body>
+<section class="page">
+<header><b>Tire<span>Tire</span></b><span>钢帘线与橡胶　 /　 模型选择</span></header>
+<div class="kicker">01　/　PULL-OUT MECHANICS</div>
+<h1>一根帘线抽出时，位移去了哪里？</h1>
+<p class="lead">建议用<strong>分层剪滞与双线性内聚</strong>描述单调抽出。先按真实夹持方式分解位移，再决定是否加入接触缩短、拉力上限或起裂前的松弛试验。</p>
+<figure>
+<svg viewBox="0 0 680 158" role="img" aria-label="H 形试样，短侧二十五毫米，间距二十毫米，长侧五十毫米">
+<defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(38)"><path d="M0 0V7" stroke="#acd4cb" stroke-width="2"/></pattern></defs>
+<g fill="#dbefeb" stroke="#7aafa8"><rect x="46" y="34" width="147" height="74" rx="4"/><rect x="306" y="34" width="294" height="74" rx="4"/></g>
+<path d="M46 34H193V108H46Z M306 34H600V108H306Z" fill="url(#hatch)"/>
+<path d="M46 71H193M306 71H600" stroke="#138479" stroke-width="20"/><path d="M170 71H193" stroke="#da9229" stroke-width="20"/>
+<path d="M46 71H600" stroke="#2d4d62" stroke-width="9"/><path d="M46 71H600" stroke="#bccbd3" stroke-width="2" stroke-dasharray="9 2"/>
+<g stroke="#244756" fill="none" stroke-width="1.5"><path d="M42 71H9l8 -5m-8 5 8 5M606 71H661l-8-5m8 5-8 5"/></g>
+<g fill="#244756" font-family="Microsoft YaHei" font-size="13" text-anchor="middle"><text x="120" y="20">试验端 · 25 mm</text><text x="249" y="20">外露 20 mm</text><text x="453" y="20">支承端 · 50 mm</text><text x="118" y="133">1.0575 mm</text><text x="250" y="133">0.1300 mm</text><text x="455" y="133">0.6002 mm</text><text x="22" y="56">F</text><text x="637" y="56">F</text></g>
+</svg>
+<figcaption>图 1　H 形试样峰值处的位移分解。橙色为软化区。左右胶块串联传递同一拉力，底部数值相加等于峰值横梁位移。图示采用演示材料，机架柔度取零。</figcaption>
+</figure>
+<div class="stats"><div><small>两种夹持的共同峰值</small><b>293.93<em>N</em></b></div><div><small>支承端占横梁行程</small><b>33.6<em>%</em></b></div><div><small>H 形试样突跳释放量</small><b>79.97<em>mJ</em></b></div></div>
+<h2>只加一块支承胶，峰值行程增加约一半</h2>
+<table><thead><tr><th>保持试验端和间隙不变</th><th>表观刚度 N/mm</th><th>峰值行程 mm</th><th>失稳情况</th></tr></thead><tbody>
+<tr><td>单端 · 25 mm</td><td>249.91</td><td>1.1875</td><td>平稳软化</td></tr>
+<tr><td>双端 · 25 / 50 mm</td><td>165.47</td><td><b>1.7877</b></td><td>出现突跳</td></tr></tbody></table>
+<p>支承端的储能也会在失稳时释放。把支承位移在求解后才加到横坐标上，会漏掉这一变化。当另一端也可能先起裂或同时起裂，程序会停止并提示需使用双端损伤模型。</p>
+<h2>先按试验记录选择分支</h2>
+<table class="left"><thead><tr><th>观察到的现象</th><th>使用入口</th><th>需要独立确认的量</th></tr></thead><tbody>
+<tr><td>起裂、峰后软化、跳跃</td><td>单端或 H 形抽出</td><td>埋长、金属面积、装置柔度</td></tr>
+<tr><td>完全脱粘后仍有降力段</td><td>有限抽出</td><td>实际接触长度、尾段摩擦</td></tr>
+<tr><td>保持横梁位置时力下降</td><td>起裂前保持试验</td><td>同温度、同应变幅的松弛谱</td></tr>
+<tr><td>帘线可能先断</td><td>极限拉力</td><td>同批帘线测得的拉断力</td></tr></tbody></table>
+<p class="note">H 形几何参考 <a href="https://doi.org/10.1063/5.0090434">Chen 等，图 1</a>。本页仅借用两侧埋长和间隙，试样其余参数沿用项目演示值。</p>
+<footer><span>TireTire　·　单调拉拔与试验边界</span><b>01　/　04</b></footer></section>
+
+<section class="page">
+<header><b>Tire<span>Tire</span></b><span>脱粘与滑动　 /　 接触缩短</span></header>
+<div class="kicker">02　/　FINITELY EMBEDDED CORD</div>
+<h1>脱粘完成后，接触还会继续缩短</h1>
+<p class="lead">固定接触模型可用于查看局部摩擦平台。若要预测继续抽离时的降力段，应跟踪仍有接触的长度，并保留已经抽出部分的钢丝伸长。</p>
+<figure><div class="legend"><span>有限抽出</span><span class="grey">假设接触长度始终不变</span><span class="dot">选定状态</span></div>
+<div class="chart" id="tailCurve"></div>
+<label class="slider">拖动查看抽离过程<input id="tailSlider" type="range" min="0" max="72" value="36"><output id="tailRead"></output></label>
+<figcaption>图 2　整段滑动后的拉力。接触压力 8 MPa，摩擦系数 0.3，半径 0.3 mm。横轴为尖端相对参考状态的增量，虚线是将原平台向后延伸的对照假设。</figcaption></figure>
+<div class="calc">ℓ = L − x　　 F = 2πr μp ℓ　　 D = D<sub>c</sub> + (1 − C<sub>e</sub>g)x − gx² / (2EA)</div>
+<p>其中 g = 2πr μp，C<sub>e</sub> 包含外露段、机架及可选支承端柔度。整段刚脱粘时，把名义埋长作为接触长度。先前的接触迁移未扣除。这个近似可以核对尾力变化，绝对退出位置仍需实测。</p>
+<table><thead><tr><th>抽离长度 x</th><th>名义接触 mm</th><th>横梁行程 mm</th><th>拉力 N</th></tr></thead><tbody>
+<tr><td>0 mm</td><td>80</td><td>1.9324</td><td>361.91</td></tr>
+<tr><td>40 mm</td><td>40</td><td>41.8524</td><td><b>180.96</b></td></tr>
+<tr><td>80 mm</td><td>0</td><td>81.6124</td><td>0.00</td></tr></tbody></table>
+<div class="pair"><div><h2>同一横梁位置的突跳</h2><p>另设 50 mm 外露段和 0.1 mm/kN 机架柔度，跳后已有约 0.27 mm 离开接触。若在突跳结束后才开始修正接触，将把跳后力从 360.69 N 高估到 361.91 N。</p></div>
+<div><h2>避免越过帘线拉断点</h2><p>在无压基准中，示例上限 600 N 会让曲线在 0.9528 mm 处终止。只有同批拉伸实测值可以作为正式输入。未测时填 0，程序不判断先断还是先抽出。</p></div></div>
+<div class="call"><strong>用尾段检查摩擦假设</strong><p>只取已整段滑动且仍有接触的点。用位移与力拟合 μp，再检查留出残差是否随行程系统漂移。两者的乘积不能单独确定压力和摩擦系数。</p></div>
+<footer><span>TireTire　·　算例数据见 paths.csv</span><b>02　/　04</b></footer></section>
+<section class="page">
+<header><b>Tire<span>Tire</span></b><span>文献对照　 /　 温度留出检验</span></header>
+<div class="kicker">03　/　TEMPERATURE HOLDOUT</div>
+<h1>双端模型能解释位移，峰值插值优势有限</h1>
+<p class="lead">用一组 ST1600 输送带的 H 形试验检验温度趋势。按原文定义，以力除以 25 mm 的试验端埋长。<strong>单位埋长峰值力不等于局部界面剪应力。</strong></p>
+<figure><div class="legend"><span>双端反演后对材料参数插值</span><span class="grey">原演示温度系数</span><span class="dot">留出实测读数</span></div>
+<div id="tempCurve" class="chart"></div><figcaption>图 3　从 −30 °C 至 40 °C，每隔 10 °C 用峰值和行程反演一次等效胶料模量及断裂能。其余 7 个温度来自另图的实测标记，只用于比较。灰线仅固定 0 °C 一点。</figcaption></figure>
+<div class="stats"><div><small>双端模型 MAE</small><b>3.32<em>N/mm</em></b></div><div><small>直接插值 MAE</small><b>3.29<em>N/mm</em></b></div><div><small>原温度系数 MAE</small><b>32.47<em>N/mm</em></b></div></div>
+<h2>逐点复核</h2>
+<table id="temps"><thead><tr><th>温度 °C</th><th>原图读数</th><th>双端模型</th><th>直接插值</th><th>模型相对偏差</th></tr></thead><tbody></tbody></table>
+<p class="note">中间三列单位为 N/mm。MAE 仅统计上表 7 点。原图 9(c) 每像素约 1.82 N/mm，大于两种插值的误差差值。</p>
+<div class="call"><p><strong>如何选用</strong>　查询同批中间温度的峰值，可直接插值。区分两块胶的位移或分析失稳时保留双端模型。15 °C 偏差最大，建议优先核对该温区的重复试验。</p></div>
+<div class="source"><p>数据改编自 <a href="https://doi.org/10.1063/5.0090434">Chen、Li 与 Liu，AIP Advances 12, 055305 (2022)</a>，图 1、3、4、5、9(c)，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。图中读数经过坐标换算，曲线重新计算。速度 50 mm/min。等效外半径、金属面积比和局部强度含假设。不能把这组参数直接用于新的轮胎胶料。</p></div>
+<footer><span>TireTire　·　标定与留出标志见 chen.csv</span><b>03　/　04</b></footer></section>
+<section class="page">
+<header><b>Tire<span>Tire</span></b><span>保持试验　 /　 松弛谱与验证</span></header>
+<div class="kicker">04　/　VISCOELASTIC RESPONSE</div>
+<h1>横梁固定 10 分钟，力仍会下降</h1>
+<p class="lead">在默认几何下用 2 s 拉到 0.05 mm，随后保持不动。只让主体胶按广义 Maxwell 模型松弛。带束层胶谱算得拉力从 <strong>31.26 N 降至 27.72 N</strong>，降幅 11.32%。</p>
+<figure><div class="legend"><span>带束层胶谱，主体胶松弛</span><span class="grey">相同瞬时刚度的弹性试样</span><span class="dot">选定时刻</span></div>
+<div id="holdCurve" class="chart"></div>
+<label class="slider">查看保持时刻<input id="holdSlider" type="range" min="0" max="100" value="100"><output id="holdRead"></output></label>
+<figcaption>图 4　从加载结束开始计时。纵轴从 26 N 起，便于观察松弛。数值是指定参数下的模拟结果，尚无同批钢帘线抽出保持记录验证。主抽出曲线仍为准静态模型。</figcaption></figure>
+<h2>多一条松弛支路，是否更能预测新条件？</h2>
+<p>另取一组胎面胶拉伸保持数据，按 20% 应变曲线的 14 个点拟合，用另外 13 点比较，再换到 10% 应变的 27 个点。误差均为归一化应力的平均绝对误差，单位为百分点。</p>
+<table id="arms"><thead><tr><th>支路数</th><th>时间常数 s</th><th>同应变留出</th><th>换到 10% 应变</th></tr></thead><tbody></tbody></table>
+<p>同一曲线内四支路误差最小，但比三支路仅低 0.023 个百分点。跨应变时两支路略好。若需预测实际材料，应在对应应变幅和温度下测剪切松弛，避免把拉伸拟合直接当成界面参数。</p>
+<div class="call"><strong>验证范围</strong><p>6,500 组单端参数扫描中，6,438 组完成路径与反求检查。59 组断裂能不足，3 组超出可解析长度。自动测试另核对双端弹簧离散、力与功平衡、逐步时间积分、复刚度及留出隔离。这些数值检查不能替代实物验证。</p></div>
+<div class="source"><p>图 4 的弹性模量份额与时间常数来自 <a href="https://doi.org/10.1177/0954407018795278">Nyaaba 等，表 1，Belt 行</a>。表中源数据来自 <a href="https://etheses.bham.ac.uk/id/eprint/3072/1/Yang11PhD.pdf#page=108">Yang (2011) 图 3.11</a>，两组材料不同。原始读图位置、算法、使用边界与实验建议见项目 PHYSICS.md。</p></div>
+<footer><span>TireTire　·　保持过程与实测比较见 hold.csv、yang.csv</span><b>04　/　04</b></footer></section>
+<script>
+const modelData={"tail":[[0,361.91147369354417],[1.1111111111111112,356.88492544780047],[2.2222222222222223,351.85837720205683],[3.3333333333333335,346.8318289563132],[4.444444444444445,341.8052807105695],[5.555555555555555,336.77873246482585],[6.666666666666667,331.75218421908215],[7.777777777777779,326.7256359733385],[8.88888888888889,321.6990877275948],[10,316.6725394818512],[11.11111111111111,311.6459912361075],[12.222222222222223,306.6194429903638],[13.333333333333334,301.5928947446202],[14.444444444444445,296.5663464988765],[15.555555555555557,291.5397982531328],[16.666666666666668,286.5132500073891],[17.77777777777778,281.48670176164546],[18.88888888888889,276.4601535159018],[20,271.4336052701581],[21.11111111111111,266.4070570244144],[22.22222222222222,261.3805087786708],[23.333333333333336,256.3539605329271],[24.444444444444446,251.32741228718348],[25.555555555555557,246.30086404143978],[26.666666666666668,241.2743157956961],[27.77777777777778,236.24776754995244],[28.88888888888889,231.2212193042088],[30,226.1946710584651],[31.111111111111114,221.16812281272144],[32.22222222222222,216.14157456697777],[33.333333333333336,211.1150263212341],[34.44444444444444,206.08847807549046],[35.55555555555556,201.06192982974676],[36.66666666666667,196.0353815840031],[37.77777777777778,191.00883333825942],[38.88888888888889,185.98228509251575],[40,180.95573684677208],[41.111111111111114,175.92918860102841],[42.22222222222222,170.90264035528475],[43.333333333333336,165.87609210954108],[44.44444444444444,160.8495438637974],[45.55555555555556,155.82299561805374],[46.66666666666667,150.79644737231004],[47.77777777777778,145.7698991265664],[48.88888888888889,140.74335088082273],[50,135.71680263507906],[51.111111111111114,130.6902543893354],[52.22222222222222,125.66370614359174],[53.333333333333336,120.63715789784806],[54.44444444444445,115.61060965210437],[55.55555555555556,110.58406140636072],[56.66666666666667,105.55751316061703],[57.77777777777778,100.53096491487338],[58.88888888888889,95.5044166691297],[60,90.47786842338604],[61.111111111111114,85.45132017764236],[62.22222222222223,80.42477193189868],[63.333333333333336,75.39822368615502],[64.44444444444444,70.37167544041138],[65.55555555555556,65.3451271946677],[66.66666666666667,60.31857894892401],[67.77777777777779,55.29203070318032],[68.88888888888889,50.265482457436704],[70,45.23893421169302],[71.11111111111111,40.21238596594934],[72.22222222222223,35.185837720205654],[73.33333333333334,30.15928947446197],[74.44444444444444,25.132741228718352],[75.55555555555556,20.10619298297467],[76.66666666666667,15.079644737230986],[77.77777777777779,10.053096491487302],[78.88888888888889,5.026548245743683],[80,0]],"hold":[[0,31.25575243202966,31.48816256092141],[0.06000000000000005,31.242444697662915,31.48816256092141],[0.2400000000000002,31.203144850286872,31.48816256092141],[0.54,31.139672770889522,31.48816256092141],[0.96,31.054899940328973,31.48816256092141],[1.5,30.952525865433877,31.48816256092141],[2.16,30.83680011970663,31.48816256092141],[2.9400000000000004,30.712219067244384,31.48816256092141],[3.84,30.583227263228615,31.48816256092141],[4.859999999999999,30.45395068303172,31.48816256092141],[6,30.327983009269527,31.48816256092141],[7.26,30.208238297479365,31.48816256092141],[8.64,30.09687473267593,31.48816256092141],[10.14,29.995286124977643,31.48816256092141],[11.760000000000002,29.904151276302915,31.48816256092141],[13.5,29.82352701417311,31.48816256092141],[15.36,29.752968747568254,31.48816256092141],[17.340000000000003,29.691662684125582,31.48816256092141],[19.439999999999998,29.638555898766977,31.48816256092141],[21.66,29.592473639633607,31.48816256092141],[24.000000000000004,29.55221694400767,31.48816256092141],[26.459999999999997,29.51663723655299,31.48816256092141],[29.04,29.484687664034205,31.48816256092141],[31.740000000000002,29.455453231819845,31.48816256092141],[34.56,29.428163266352794,31.48816256092141],[37.5,29.402190391099452,31.48816256092141],[40.56,29.377040219678722,31.48816256092141],[43.74,29.352335530712974,31.48816256092141],[47.040000000000006,29.32779798848014,31.48816256092141],[50.459999999999994,29.303229679000182,31.48816256092141],[54,29.278495967741925,31.48816256092141],[57.660000000000004,29.25351053144125,31.48816256092141],[61.440000000000005,29.228222909725204,31.48816256092141],[65.34,29.20260856731189,31.48816256092141],[69.36000000000001,29.176661238300575,31.48816256092141],[73.50000000000001,29.150387213263873,31.48816256092141],[77.75999999999999,29.123801197263088,31.48816256092141],[82.14,29.096923384599258,31.48816256092141],[86.64,29.069777441340946,31.48816256092141],[91.26,29.042389142809515,31.48816256092141],[96.00000000000001,29.01478546939604,31.48816256092141],[100.86000000000001,28.98699401420106,31.48816256092141],[105.83999999999999,28.959042597356415,31.48816256092141],[110.93999999999998,28.930959014089648,31.48816256092141],[116.16,28.902770867485668,31.48816256092141],[121.50000000000001,28.87450545391756,31.48816256092141],[126.96000000000001,28.846189680803953,31.48816256092141],[132.54000000000002,28.8178500041134,31.48816256092141],[138.24,28.789512378036864,31.48816256092141],[144.06,28.761202212378638,31.48816256092141],[150,28.732944335120635,31.48816256092141],[156.06,28.704762958743128,31.48816256092141],[162.24,28.676681649535467,31.48816256092141],[168.54000000000002,28.648723299494915,31.48816256092141],[174.96,28.620910100610082,31.48816256092141],[181.50000000000003,28.59326352142894,31.48816256092141],[188.16000000000003,28.56580428586291,31.48816256092141],[194.94000000000005,28.538552354201755,31.48816256092141],[201.83999999999997,28.511526906322274,31.48816256092141],[208.85999999999999,28.484746327074674,31.48816256092141],[216,28.458228193827622,31.48816256092141],[223.26,28.431989266148282,31.48816256092141],[230.64000000000001,28.406045477588414,31.48816256092141],[238.14000000000001,28.380411929542145,31.48816256092141],[245.76000000000002,28.355102887135484,31.48816256092141],[253.50000000000003,28.33013177710264,31.48816256092141],[261.36,28.305511187599055,31.48816256092141],[269.34000000000003,28.28125286989658,31.48816256092141],[277.44000000000005,28.257367741901778,31.48816256092141],[285.66,28.233865893434437,31.48816256092141],[294.00000000000006,28.21075659319965,31.48816256092141],[302.46,28.18804829738359,31.48816256092141],[311.03999999999996,28.1657486598001,31.48816256092141],[319.73999999999995,28.14386454351259,31.48816256092141],[328.56,28.122402033853607,31.48816256092141],[337.5,28.101366452762406,31.48816256092141],[346.56,28.080762374359306,31.48816256092141],[355.74,28.060593641674554,31.48816256092141],[365.04,28.040863384448276,31.48816256092141],[374.46000000000004,28.021574037917816,31.48816256092141],[384.00000000000006,28.002727362508313,31.48816256092141],[393.6600000000001,27.98432446434255,31.48816256092141],[403.44000000000005,27.96636581648644,31.48816256092141],[413.34000000000003,27.948851280847197,31.48816256092141],[423.35999999999996,27.931780130642114,31.48816256092141],[433.49999999999994,27.91515107335713,31.48816256092141],[443.75999999999993,27.898962274115718,31.48816256092141],[454.14,27.883211379380374,31.48816256092141],[464.64,27.867895540910773,31.48816256092141],[475.26,27.85301143990484,31.48816256092141],[486.00000000000006,27.838555311251127,31.48816256092141],[496.86,27.82452296782345,31.48816256092141],[507.84000000000003,27.810909824751157,31.48816256092141],[518.94,27.797710923601286,31.48816256092141],[530.1600000000001,27.784920956411604,31.48816256092141],[541.5,27.772534289516425,31.48816256092141],[552.96,27.760544987110233,31.48816256092141],[564.54,27.748946834497183,31.48816256092141],[576.24,27.737733360977636,31.48816256092141],[588.06,27.7268978623262,31.48816256092141],[600,27.71643342281888,31.48816256092141]],"cold":[[-30,303.27308255984366,303.2730825598436,168.11256815804362,303.27308255984366],[-25,256.5770348837209,257.3825667965318,160.7267564514875,257.2545188080117],[-20,211.2359550561798,211.23595505617976,153.66491256539396,211.2359550561798],[-15,196.6206395348837,194.7597300664017,146.91287217085434,194.52857840742553],[-10,177.82120175867124,177.82120175867126,140.45708613233262,177.82120175867124],[-5,152.1075581395349,153.29482542676533,134.284594152132,153.10210063507571],[0,128.3829995114802,128.38299951148022,128.38299951148022,128.3829995114802],[5,123.94622093023256,123.4985217323947,122.74044486552873,123.49780166096726],[10,118.61260381045432,118.61260381045426,117.34558905095768,118.61260381045432],[15,98.69186046511629,110.49196249896367,112.18758486624807,110.40547142159258],[20,102.19833903273084,102.19833903273081,107.2560577860389,102.19833903273084],[25,80.34156976744185,85.98126250974417,102.54108557231457,85.8817782120176],[30,69.56521739130434,69.56521739130434,98.03317874646785,69.56521739130434],[35,66.71511627906975,65.20410665094491,93.72326188755939,65.16853932584269],[40,60.77186126038104,60.77186126038103,89.60265572333874,60.77186126038104]],"arms":[{"fractions":[0.22536533409511386],"times":[16],"mae":0.0167808600480173,"other_mae":0.019416897364677044},{"fractions":[0.14458023068183984,0.09814532344879624],"times":[4,128],"mae":0.0037292420467831375,"other_mae":0.014917727992442722},{"fractions":[0.1085115612127455,0.07802507191131243,0.06123032416270564],"times":[2,32,256],"mae":0.0015053997915856444,"other_mae":0.015277045331284982},{"fractions":[0.09885935539118053,0.05115133681250199,0.0542073166151498,0.053371813993895116],"times":[2,16,64,512],"mae":0.0012794733035238481,"other_mae":0.0152665778764573}]};
+const $=id=>document.getElementById(id), green="#007972", slategrey="#7891a2", rust="#bb4b28";
+function chart(id,{xmin=0,xmax,ymin=0,ymax,step=4,ysteps=4,series,dots,xlabel,ylabel,height=211}){
+ const width=676,base=height-39,top=23,x0=45,x1=width-13;
+ const X=x=>x0+(x1-x0)*(x-xmin)/(xmax-xmin);
+ const Y=y=>base-(base-top)*(y-ymin)/(ymax-ymin);
+ const label=(x,y,t,pos='start')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+pos+'" font-size="11.5" fill="#49616d">'+t+'</text>';
+ let svg=label(x0,13,ylabel)+label((x1+x0)/2,height-2,xlabel,"middle");
+ for(let i=0;i<=ysteps;i++){
+   const y=ymin+(ymax-ymin)*i/ysteps;
+   svg+='<path d="M'+x0+' '+Y(y)+'H'+x1+'" stroke="#d9e5e8"/>'+label(x0-7,Y(y)+4,+y.toPrecision(4),'end');
+ }
+ for(let i=0;i<=step;i++){
+   const x=xmin+(xmax-xmin)*i/step;
+   svg+=label(X(x),base+16,+x.toPrecision(4),i===step?'end':'middle');
+ }
+ for(const [xy,color,dash] of series){
+   let points=xy.map(([x,y])=>X(x)+','+Y(y)).join(' ');
+   svg+='<polyline fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linejoin="round" points="'+points+'" stroke-dasharray="'+(dash?'5 5':'none')+'"/>';
+ }
+ for(const [x,y] of dots){
+   svg+='<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="4.5" fill="'+rust+'" stroke="white" stroke-width="1.5"><title>'+x.toFixed(2)+' · '+y.toFixed(2)+'</title></circle>';
+ }
+ $(id).innerHTML='<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+ylabel+'">'+svg+'</svg>';
+}
+function tail(){
+ const data=modelData.tail;
+ const [x,y]=data[+$("tailSlider").value];
+ $("tailRead").textContent="接触 "+(80-x).toFixed(2)+" mm　"+y.toFixed(2)+" N";
+ chart("tailCurve",{xmax:80,ymax:400,step:8,series:[[[[0,data[0][1]],[80,data[0][1]]],slategrey,true],[data,green]],dots:[[x,y]],xlabel:"尖端新增抽离位移 (mm)",ylabel:"拉力 (N)"});
+}
+function hold(){
+ const data=modelData.hold;
+ const [x,y]=data[+$("holdSlider").value];
+ $("holdRead").textContent=x.toFixed(2)+" s　"+y.toFixed(3)+" N";
+ chart("holdCurve",{xmax:600,ymin:26,ymax:32,step:6,ysteps:3,series:[[[[0,data[0][2]],[600,data[0][2]]],slategrey,true],[data,green]],dots:[[x,y]],xlabel:"保持时间 (s)",ylabel:"拉力 (N)"});
+}
+const cold=modelData.cold,xy=i=>cold.map(r=>[r[0],r[i]]);
+chart("tempCurve",{xmin:-30,xmax:40,ymax:320,step:7,height:178,series:[[xy(3),slategrey,true],[xy(2),green]],dots:xy(1).filter((_,i)=>i%2),xlabel:"试验温度 (°C)",ylabel:"单位埋长峰值力 (N/mm)"});
+$("temps").querySelector("tbody").innerHTML=cold.filter((_,i)=>i%2).map(([t,a,b,c,d])=>{
+ const err=(b/a-1)*100;
+ return "<tr><td>"+t+"</td><td>"+a.toFixed(1)+"</td><td>"+b.toFixed(1)+"</td><td>"+d.toFixed(1)+'</td><td class="'+(Math.abs(err)>10?'warm':'')+'">'+(err>0?'+':'')+err.toFixed(1)+"%</td></tr>";
+}).join("");
+$("arms").querySelector("tbody").innerHTML=modelData.arms.map((d,i)=>"<tr><td>"+(i+1)+"</td><td>"+d.times.join(" / ")+"</td><td>"+(100*d.mae).toFixed(3)+"</td><td>"+(100*d.other_mae).toFixed(3)+"</td></tr>").join("");
+$("tailSlider").oninput=tail;
+$("holdSlider").oninput=hold;
+tail();hold();
+</script></body></html>

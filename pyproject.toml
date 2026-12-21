@@ -1,6 +1,6 @@
 [project]
 name = "cord-debond"
-version = "0.3.0"
+version = "0.4.0"
 description = "Cord-rubber interface separation under pull-out"
 requires-python = ">=3.11"
 dependencies = ["numpy>=2.0"]
