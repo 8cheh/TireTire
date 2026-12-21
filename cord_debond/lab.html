@@ -10,8 +10,8 @@
 <body>
 <header><div class="wrap top">
   <div class="brand"><svg viewBox="0 0 40 40" width="36" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 14 20 5l16 9-16 9z"/><path d="m4 21 16 9 16-9M4 28l16 9 16-9"/></g></svg>TireTire</div>
-  <nav><button aria-pressed="true" id="labTab">抽出试验</button><button aria-pressed="false" id="dataTab">文献对照</button><a href="/classic">经典求解器 ↗</a></nav>
-  <span class="tag">SHEAR LAG &nbsp; / &nbsp; 02</span>
+  <nav><button aria-pressed="true" id="labTab">抽出试验</button><button aria-pressed="false" id="tireTab">整胎与带束脱层</button><button aria-pressed="false" id="dataTab">文献对照</button><a href="/classic">经典求解器 ↗</a></nav>
+  <span class="tag">SHEAR LAG &nbsp; / &nbsp; 03</span>
 </div></header>
 <main class="wrap">
 <section id="lab">
@@ -30,8 +30,15 @@
       <option value="custom" disabled>自定义参数</option>
     </select>
     <div id="parameters"></div>
+    <label class="select-row">径向压力耦合
+      <select id="radialCoupling" name="radial_coupling" aria-label="径向压力耦合">
+        <option value="0">关闭（仅给定法向压力）</option>
+        <option value="1">开启（外壁夹持 Lamé）</option>
+        <option value="2">开启（外壁自由 Lamé）</option>
+      </select>
+    </label>
     <div class="submit"><div id="message" role="status"></div><button class="primary" id="run">计算抽出曲线 →</button></div>
-    <p class="note">预设为演示参数。界面压力指帘线表面法向压力，温湿度为即时折减条件。</p>
+    <p class="note">预设为示意参数（未按单一胶料标定）。界面压力指帘线表面法向压力，可开启 Lamé 径向耦合计入泊松收缩与热失配附加压力。</p>
   </form>
   <div class="stack" id="results">
     <div class="metrics card" id="metrics"></div>
@@ -65,6 +72,47 @@
     <p>突跳释放量是同一横梁位置上两个状态的功差，已扣除模型中的界面耗功。它不是断裂能，也不提供断裂速度。</p>
     <p>胶层表示可选的黏合胶，化学反应层归入内聚律。模型忽略钢丝扭转、橡胶黏弹性、疲劳和大变形接触缩短。卸载、再加载或回弹路径请使用<a href="/classic">经典求解器</a>。</p></details>
   </div>
+  </div>
+</section>
+<section id="tire" hidden>
+  <div class="heading"><div><h1>整胎断面与带束层端部脱层</h1><p>独立于单帘线抽出的专用结构模型 · 轴对称胎体膜平衡 + ±θ 交叉带束层间周向剪切脱层</p></div></div>
+  <div class="layout">
+    <form id="tireInputs" class="card">
+      <div class="between"><h2>轮胎与带束工况</h2><button type="button" class="flat" id="tireReset">重置</button></div>
+      <select id="tirePreset" aria-label="轮胎规格预设">
+        <option value="tbr">全钢载重子午胎 · 295/80R22.5</option>
+        <option value="pcr">轿车子午胎 · 205/55R16</option>
+        <option value="tbr_hot">全钢载重 · 高温湿热 + 15 mm 脱层</option>
+      </select>
+      <div id="tireParameters"></div>
+      <div class="submit"><div id="tireMessage" role="status"></div><button class="primary" id="tireRun">计算断面与脱层 →</button></div>
+      <p class="note">本模块使用独立的环面薄膜平衡与 Puppo–Evensen/Ebbott 交叉带束剪滞方程，并非由单根帘线抽出解外推。</p>
+    </form>
+    <div class="stack">
+      <div class="metrics card" id="tireMetrics"></div>
+      <div class="charts">
+        <article class="card">
+          <div class="between"><h2>带束层间周向剪应力 · MPa</h2><span class="pill" id="beltEdgeBadge"></span></div>
+          <div id="beltShearPlot" class="plot"></div>
+          <div class="between read"><span>胎冠中心 y = 0</span><span id="beltDecayRead"></span><span>带束边缘 y = W →</span></div>
+        </article>
+        <article class="card">
+          <div class="between"><h2>真空胎半断面轮廓</h2><span class="muted">Day–Gehman 膜平衡</span></div>
+          <div id="tireSectionPlot" class="plot"></div>
+          <div class="between read"><span id="tireSectionNote"></span></div>
+        </article>
+      </div>
+      <article class="card">
+        <div class="between"><h2>端部脱层能量释放率 G(a) 与韧性 Gc</h2><span class="muted">恒定带束周向张力 Nθ</span></div>
+        <div id="beltEnergyPlot" class="plot wide"></div>
+        <div class="between read"><span>起裂 a = 0</span><span id="beltSafetyRead"></span><span>扩展至 0.85 W →</span></div>
+      </article>
+      <details class="card"><summary>查看断面与带束模型控制方程与边界条件</summary>
+        <div id="tireProperties"></div>
+        <p>真空胎胎侧按轴对称无环向刚度薄膜平衡求解：r Nφ sinψ = (pi/2)(r² − rm²)，与胎冠圆弧在胎肩处保持 C¹ 切线连续；胎冠处按 Nθ/rc + Nφ/Rt = pi + ρA v²/rc 分配充气与离心张力。</p>
+        <p>±θ 交叉带束层在周向拉应变 εx 下因反对称拉剪耦合 ±A16 产生层间周向滑移 2u(y)，完好胶层满足 A66 u'' = (2Gs/hs)u，中心对称 u(0)=0，带束自由端 Nxy(W)=0；裂尖能量释放率 G(a) 等于局部胶层剪切应变能密度并与 −∂Π/∂a 一致。</p>
+      </details>
+    </div>
   </div>
 </section>
 <section id="data" hidden>

@@ -1,30 +1,83 @@
-"""Cord-rubber interface separation under axial pull-out."""
+"""Cord-rubber interface separation, radial coupling, and tire belt-edge models."""
 
 from cord_debond.cohesive import BilinearShearCohesive
-from cord_debond.environment import ServiceCondition, make_pullout
+from cord_debond.environment import (
+    CompoundParameters,
+    ILLUSTRATIVE_COMPOUND,
+    ServiceCondition,
+    calibrate_compound,
+    effective_interface_pressure,
+    make_pullout,
+)
 from cord_debond.layered import LayeredPullout, Specimen, TestRig
 from cord_debond.pullout import (
     CordPullout,
     PulloutCurve,
     elastic_end_force,
+    folded_equilibrium_curve,
+    folded_equilibrium_slip,
+    folded_jump_threshold,
+    folded_softening_slip,
     matrix_compliance,
+    reload_wake_slip,
+    reverse_wake_front_force_drop,
+    reverse_wake_slip,
+    snap_through_audit,
     solve_arc_length,
     solve_interface_slip,
     solve_pullout,
 )
+from cord_debond.radial import (
+    RadialCoupling,
+    annulus_radial_stiffness,
+    combined_radial_stiffness,
+    poisson_pressure_coefficient,
+    radial_pressure_audit,
+    thermal_mismatch_pressure,
+)
+from cord_debond.tire_structure import (
+    BeltEdgeDelamination,
+    BeltPackageSpec,
+    TireSectionSpec,
+    TubelessTireSection,
+    analyze_tire_structure,
+)
 
 __all__ = [
+    "BeltEdgeDelamination",
+    "BeltPackageSpec",
     "BilinearShearCohesive",
+    "CompoundParameters",
     "CordPullout",
+    "ILLUSTRATIVE_COMPOUND",
     "LayeredPullout",
     "PulloutCurve",
+    "RadialCoupling",
     "ServiceCondition",
     "Specimen",
     "TestRig",
+    "TireSectionSpec",
+    "TubelessTireSection",
+    "analyze_tire_structure",
+    "annulus_radial_stiffness",
+    "calibrate_compound",
+    "combined_radial_stiffness",
+    "effective_interface_pressure",
     "elastic_end_force",
+    "folded_equilibrium_curve",
+    "folded_equilibrium_slip",
+    "folded_jump_threshold",
+    "folded_softening_slip",
     "make_pullout",
     "matrix_compliance",
+    "poisson_pressure_coefficient",
+    "radial_pressure_audit",
+    "reload_wake_slip",
+    "reverse_wake_front_force_drop",
+    "reverse_wake_slip",
+    "snap_through_audit",
     "solve_arc_length",
     "solve_interface_slip",
     "solve_pullout",
+    "thermal_mismatch_pressure",
 ]

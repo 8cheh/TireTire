@@ -8,7 +8,7 @@ See MODEL.md for the assumptions, jump criterion and validation envelope.
 from __future__ import annotations
 
 from dataclasses import dataclass, fields, replace
-from math import acos, atan2, cos, cosh, hypot, isfinite, log1p, pi, sin, sqrt, tanh
+from math import acos, atan2, cos, cosh, exp, hypot, isfinite, log1p, pi, sin, sqrt, tanh
 
 import numpy as np
 
@@ -21,6 +21,11 @@ from .environment import (
     STIFFNESS_PER_C,
     STRENGTH_PER_C,
     ServiceCondition,
+)
+from .radial import (
+    RadialCoupling,
+    poisson_pressure_coefficient,
+    thermal_mismatch_pressure,
 )
 
 
@@ -132,11 +137,13 @@ class LayeredPullout:
         condition: ServiceCondition | None = None,
         *,
         rig: TestRig | None = None,
+        radial: RadialCoupling | None = None,
     ):
         specimen = specimen if specimen is not None else Specimen()
         condition = condition if condition is not None else ServiceCondition()
         self.specimen = s = specimen
         self.condition = condition
+        self.radial = radial
         dt = condition.temperature_c - REFERENCE_TEMPERATURE_C
         if not -50 <= condition.temperature_c <= 150 or not isfinite(condition.pressure_mpa):
             raise ValueError("温度或压力超出模型范围")
@@ -161,7 +168,21 @@ class LayeredPullout:
         self.K = 1 / (self.c + 1 / self.k)
         self.tau = s.strength * wet * np.exp(-STRENGTH_PER_C * dt)
         self.G = s.energy * wet * np.exp(-ENERGY_PER_C * dt)
-        self.residual = s.mu * condition.pressure_mpa
+        if radial is not None:
+            steel_e_t = s.steel_e * (1 - CORD_MODULUS_PER_C * dt)
+            rubber_g_t = float(s.rubber_g * shear)
+            self.thermal_pressure = thermal_mismatch_pressure(
+                s.radius, s.outer_radius, steel_e_t, rubber_g_t, condition.temperature_c, radial
+            )
+            self.poisson_coeff = poisson_pressure_coefficient(
+                s.radius, s.outer_radius, steel_e_t, rubber_g_t, self.EA, radial
+            )
+        else:
+            self.thermal_pressure = 0.0
+            self.poisson_coeff = 0.0
+        self.base_pressure = max(0.0, condition.pressure_mpa + self.thermal_pressure)
+        self.residual = s.mu * self.base_pressure
+        self.gmc_lambda = self.P * s.mu * self.poisson_coeff if self.residual > 0.0 else 0.0
         if self.residual >= self.tau:
             raise ValueError("摩擦极限 μp 已达到界面强度，请降低压力或提高参考强度")
         self.d0 = self.tau / self.k
@@ -196,6 +217,35 @@ class LayeredPullout:
             # Pressure may leave a partially softened stable branch after the jump.
             self.landing = self._invert(self.fold.travel, 1.0, self.stop)
 
+    def _slide_transfer(self, u_b, v_b, x):
+        """Transfer (u, v = u', traction) across sliding length x (scalar or ndarray).
+
+        With ``gmc_lambda == 0``, reduces to the constant-friction parabola.
+        With ``gmc_lambda > 0``, integrates the exact Gao–Mai–Cotterell ODE
+        ``N'(x) = P μ max(0, p_base - ω_p N(x))``.
+        """
+        lam = self.gmc_lambda
+        if lam == 0.0:
+            acc = self.q * self.residual
+            u = u_b + v_b * x + 0.5 * acc * x * x
+            v = v_b + acc * x
+            t = np.full_like(x, self.residual, dtype=float) if np.ndim(x) else self.residual
+            return u, v, t
+        n_sat = self.base_pressure / self.poisson_coeff
+        n_b = self.EA * v_b
+        if n_b >= n_sat:
+            u = u_b + v_b * x
+            v = np.full_like(x, v_b, dtype=float) if np.ndim(x) else v_b
+            t = np.zeros_like(x, dtype=float) if np.ndim(x) else 0.0
+            return u, v, t
+        ex = np.exp(-lam * x) if np.ndim(x) else exp(-lam * x)
+        diff = n_sat - n_b
+        n_x = n_sat - diff * ex
+        u = u_b + (n_sat * x - (diff / lam) * (1.0 - ex)) / self.EA
+        v = n_x / self.EA
+        t = (lam / self.P) * diff * ex
+        return u, v, t
+
     def _state(self, a, b, start, slope, end, force, stage):
         return State(a, b, start, slope, end, force, stage, end + self.external_c * force)
 
@@ -213,11 +263,11 @@ class LayeredPullout:
         )
 
     def sliding(self, end):
-        slope = self.q * self.residual * self.L
-        start = end - 0.5 * slope * self.L
+        u_rel, v_L, _ = self._slide_transfer(0.0, 0.0, self.L)
+        start = end - u_rel
         if not isfinite(end) or start < self.uf - 1e-9 * max(self.uf, 1.0):
             raise ValueError("整段滑移所需的位移不足")
-        return self._state(0.0, 0.0, start, 0.0, end, self.EA * slope, "sliding")
+        return self._state(0.0, 0.0, start, 0.0, end, self.EA * v_L, "sliding")
 
     def _soft(self, start, slope, x):
         """Transfer u, u' across distance x using a cancellation-free cosine."""
@@ -247,9 +297,8 @@ class LayeredPullout:
                 b = min(self.L, a + max(0.0, angle) / w)
             u, v = self._soft(start, slope, b - a)
         tail = self.L - b
-        acc = self.q * self.residual
-        end = u + v * tail + 0.5 * acc * tail**2
-        return self._state(a, b, start, slope, end, self.EA * (v + acc * tail), "front")
+        end, v_end, _ = self._slide_transfer(u, v, tail)
+        return self._state(a, b, start, slope, end, self.EA * v_end, "front")
 
     def _sensitivity(self, x):
         """Signs of d(travel)/dx and dF/dx during front advance x in [0,1].
@@ -257,6 +306,14 @@ class LayeredPullout:
         Transfer the linearized field through each zone. On the continuous
         branch cancel the common positive factor L*u'(a) before a -> 0.
         """
+        if self.gmc_lambda > 0.0:
+            eps = 1.0e-7
+            x_lo = max(0.0, x - eps)
+            x_hi = min(1.0, x + eps)
+            s_lo = self.front(x_lo)
+            s_hi = self.front(x_hi)
+            span = x_hi - x_lo
+            return (s_hi.travel - s_lo.travel) / span, (s_hi.force - s_lo.force) / span
         st = self.front(x)
         # dD = dU + C_ext dF. The extra length is only in the tangent:
         # the grips and the free segment transfer no interfacial shear.
@@ -303,7 +360,8 @@ class LayeredPullout:
         return self._slide_at_travel(end)
 
     def _slide_at_travel(self, travel):
-        force = self.P * self.L * self.residual
+        _, v_L, _ = self._slide_transfer(0.0, 0.0, self.L)
+        force = self.EA * v_L
         return replace(self.sliding(travel - self.external_c * force), travel=travel)
 
     def path(self, resolution=72):
@@ -357,9 +415,22 @@ class LayeredPullout:
             )
         sliding = (z > b) | (b == 0)
         x = np.maximum(z - b, 0.0)
-        u = u + v * x + 0.5 * self.q * self.residual * x * x
-        v = v + self.q * self.residual * x
-        t = np.where(sliding, self.residual, t)
+        if self.gmc_lambda == 0.0:
+            u = u + v * x + 0.5 * self.q * self.residual * x * x
+            v = v + self.q * self.residual * x
+            t = np.where(sliding, self.residual, t)
+        else:
+            # Evaluate boundary values (u_b, v_b) at z = b and transfer analytically across [b, L].
+            if b == 0.0:
+                u_b, v_b = point.start, 0.0
+            elif b > a:
+                u_b, v_b = self._soft(point.start, point.slope, b - a)
+            else:
+                u_b, v_b = point.start, point.slope
+            u_s, v_s, t_s = self._slide_transfer(u_b, v_b, x)
+            u = np.where(sliding, u_s, u)
+            v = np.where(sliding, v_s, v)
+            t = np.where(sliding, t_s, t)
         d = u - self.c * t
         progress = np.clip((d - self.d0) / (self.df - self.d0), 0.0, 1.0)
         return {

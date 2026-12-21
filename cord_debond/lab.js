@@ -143,7 +143,11 @@ function display(){
     ["有效切向刚度",fmt(p.K,3)+" MPa/mm"],["起始端位移",fmt(p.onset,5)+" mm"],
     ["局部转变应力",fmt(p.effective,3)+" MPa"],["内聚强度",fmt(p.tau,3)+" MPa"],
     ["断裂能",fmt(p.G,3)+" N/mm"],["残余剪应力",fmt(p.residual,3)+" MPa"],
-    ["胶层柔度",fmt(p.ca,5)+" mm/MPa"],["橡胶柔度",fmt(p.cm,5)+" mm/MPa"]]);
+    ["胶层柔度",fmt(p.ca,5)+" mm/MPa"],["橡胶柔度",fmt(p.cm,5)+" mm/MPa"],
+    ["径向耦合状态",p.radial_enabled?(p.radial_boundary==="fixed"?"已计入（外壁夹持）":"已计入（外壁自由）"):"未计入（仅审计参考）"],
+    ["热失配附加压力",(p.thermal_pressure_mpa>=0?"+":"")+fmt(p.thermal_pressure_mpa,4)+" MPa"],
+    ["峰值泊松压力变化",fmt(p.poisson_pressure_peak_mpa,4)+" MPa"],
+    ["峰值等效法向压力",fmt(p.effective_pressure_peak_mpa,4)+" MPa"]]);
   $("balance").textContent="最大力平衡误差 "+result.balance.toExponential(1)+" N";
   $("slider").max=pts.length-1;
   $("pin").disabled=$("export").disabled=$("profileExport").disabled=false;
@@ -196,6 +200,7 @@ async function run(){
   $("message").textContent="正在计算…";
   $("run").disabled=true;
   const inputs=Object.fromEntries(Object.keys(defaults).map(k=>[k, input.elements.namedItem(k).valueAsNumber]));
+  inputs.radial_coupling=Number($("radialCoupling").value);
   try{
     const r=await fetch("/api/layers",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(inputs)});
     const data=await r.json();
@@ -223,8 +228,10 @@ function preset(key){
   $("preset").value=key;
   const values={...defaults,...presets[key]};
   for(const k of Object.keys(values))input.elements.namedItem(k).value=values[k];
+  $("radialCoupling").value="0";
   run();
 }
+$("radialCoupling").onchange=()=>run();
 $("preset").onchange=e=>preset(e.target.value);
 $("reset").onclick=()=>preset("demo");
 $("field").onchange=update;
@@ -275,18 +282,139 @@ $("sampleExport").onclick=()=>{
       ["length_mm","observed_N","estimated_N","fit","effective_G_N_mm"],
     ...d.rows.map(r=>[r.x,r.actual,r.prediction,+r.fit,r.energy??d.energy])]);
 };
-function tab(data){
-  $("data").hidden=!data;
-  $("lab").hidden=data;
-  $("labTab").setAttribute("aria-pressed",String(!data));
-  $("dataTab").setAttribute("aria-pressed",String(data));
-  if(!data)return update();
-  if(benchmarks)return compare();
+const tireGroups = [
+  ["断面几何与载荷", ["rim_radius_mm","轮辋半径 · mm",285.75], ["section_width_mm","断面宽度 · mm",295],
+    ["aspect_ratio","扁平比",0.80], ["belt_half_width_mm","带束半宽 W · mm",115],
+    ["crown_transverse_radius_mm","胎冠横向曲率半径 · mm",340],
+    ["inflation_pressure_mpa","充气内压 · MPa",0.85], ["speed_kmh","行驶速度 · km/h",80],
+    ["vertical_load_kn","垂向载荷 · kN",30]],
+  ["带束层与层间胶", ["cord_angle_deg","带束帘线角 ±θ · °",20], ["skim_thickness_mm","层间胶厚 hs · mm",0.8],
+    ["skim_shear_mpa","层间胶模量 Gs · MPa",2.5], ["interlaminar_toughness_n_per_mm","层间韧性 Gc · N/mm",3.5],
+    ["delamination_mm","端部脱层长度 a · mm",0], ["temperature_c","温度 · °C",25],
+    ["relative_humidity","相对湿度 · 0–1",0]]
+];
+const tireDefaults = Object.fromEntries(tireGroups.flatMap(([, ...list]) => list.map(([k,,v])=>[k,v])));
+const tirePresets = {
+  tbr: {},
+  pcr: {rim_radius_mm:203.2, section_width_mm:205, aspect_ratio:0.55, belt_half_width_mm:80,
+    crown_transverse_radius_mm:260, inflation_pressure_mpa:0.25, speed_kmh:120, vertical_load_kn:5,
+    cord_angle_deg:22, skim_thickness_mm:0.6, skim_shear_mpa:2.0, interlaminar_toughness_n_per_mm:2.5,
+    delamination_mm:0, temperature_c:25, relative_humidity:0},
+  tbr_hot: {temperature_c:85, relative_humidity:0.7, delamination_mm:15, speed_kmh:100}
+};
+$("tireParameters").innerHTML = tireGroups.map(([name, ...items]) =>
+  `<details open><summary>${name}</summary>` +
+  items.map(([key, title, value]) =>
+    `<label>${title}<input name="${key}" type="number" step="any" required value="${value}"></label>`
+  ).join("")+"</details>").join("");
+let tireResult;
+const tireForm = $("tireInputs");
+
+function drawTireSection(sec){
+  const node = $("tireSectionPlot");
+  const w = Math.max(244, node.clientWidth), h = node.clientHeight;
+  const cy = sec.crown_y_mm, cr = sec.crown_r_mm, sy = sec.sidewall_y_mm, sr = sec.sidewall_r_mm;
+  const allY = [...cy, ...sy], allR = [...cr, ...sr];
+  const maxY = Math.max(...allY) * 1.15;
+  const minR = Math.min(...allR) * 0.96, maxR = Math.max(...allR) * 1.03;
+  const pad = 26;
+  const scale = Math.min((w - 2*pad) / (2 * maxY), (h - 2*pad) / (maxR - minR));
+  const cx = w / 2, baseY = h - pad;
+  const X = y => cx + y * scale;
+  const Y = r => baseY - (r - minR) * scale;
+  const pathOf = (ys, rs, sign) => ys.map((y, i) => `${i?"L":"M"}${X(sign*y).toFixed(1)},${Y(rs[i]).toFixed(1)}`).join(" ");
+  let svg = `<line x1="${cx}" y1="12" x2="${cx}" y2="${h-12}" stroke="#dfe7eb" stroke-dasharray="4 4"/>`;
+  for (const sgn of [-1, 1]) {
+    svg += `<path d="${pathOf(sy, sr, sgn)}" fill="none" stroke="${steel}" stroke-width="3" stroke-linecap="round"/>`;
+    svg += `<path d="${pathOf(cy, cr, sgn)}" fill="none" stroke="${teal}" stroke-width="4.2" stroke-linecap="round"/>`;
+    svg += `<circle cx="${X(sgn*sy.at(-1))}" cy="${Y(sr.at(-1))}" r="4.5" fill="${rust}"/>`;
+  }
+  svg += `<text x="${cx}" y="18" text-anchor="middle" fill="#536b7c" font-size="11">带束冠部(青) · 胎侧膜平衡(蓝灰) · 胎圈(橙)</text>`;
+  node.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="真空胎半断面轮廓">${svg}</svg>`;
+}
+
+function renderTire(){
+  if (!tireResult || $("tire").hidden) return;
+  const s = tireResult.section.summary, b = tireResult.belt_edge;
+  $("tireMetrics").innerHTML =
+    metric("胎体单帘线张力", fmt(s.carcass_cord_tension_n, 1), "N") +
+    metric("带束周向张力 Nθ", fmt(s.belt_hoop_resultant_n_per_mm, 1), "N/mm") +
+    metric("带束边缘剪应力", fmt(b.peak_interlaminar_shear_mpa, 2), "MPa") +
+    metric("起裂安全系数 Gc/G", fmt(b.safety_factor_onset, 2), "倍");
+  const W = b.y_mm.at(-1), bonded = W - b.delamination_mm;
+  $("beltEdgeBadge").textContent = b.energy_release_rate_n_per_mm >= b.toughness_n_per_mm ? "G ≥ Gc · 临界扩展" : "G < Gc · 亚临界";
+  $("beltDecayRead").textContent = `剪切衰减长度 ${fmt(b.decay_length_mm, 1)} mm · 周向应变 ${fmt(100*b.hoop_strain, 3)}%`;
+  graph($("beltShearPlot"), {
+    series: [{xy: b.y_mm.map((y, i) => [y, Math.abs(b.interlaminar_shear_mpa[i])]), color: rust}],
+    bands: [[0, bonded, "#edf8f6"], [bonded, W, "#fcece5"]],
+    xlabel: "距胎冠中心 y (mm)", ylabel: "|层间周向剪应力 τxz| (MPa)"
+  });
+  drawTireSection(tireResult.section);
+  $("tireSectionNote").textContent = `外径半径 ${fmt(s.outer_radius_mm,1)} mm · 离心附加压 ${fmt(s.centrifugal_pressure_mpa,3)} MPa · 接地面均压 ${fmt(s.footprint_contact_pressure_mpa,2)} MPa`;
+  graph($("beltEnergyPlot"), {
+    series: [
+      {xy: [[0, b.toughness_n_per_mm], [b.curve_delamination_mm.at(-1), b.toughness_n_per_mm]], color: rust, dashed: true},
+      {xy: b.curve_delamination_mm.map((a, i) => [a, b.curve_g_n_per_mm[i]]), color: teal}
+    ],
+    markers: [{xy: [b.delamination_mm, b.energy_release_rate_n_per_mm], fit: false}],
+    xlabel: "带束端部脱层长度 a (mm)", ylabel: "能量释放率 G / 韧性 Gc (N/mm)"
+  });
+  $("beltSafetyRead").textContent = `当前 G = ${fmt(b.energy_release_rate_n_per_mm, 3)} N/mm · 韧性 Gc = ${fmt(b.toughness_n_per_mm, 2)} N/mm · 临界 Nθ = ${fmt(b.critical_hoop_resultant_n_per_mm, 1)} N/mm`;
+  $("tireProperties").innerHTML = rows([
+    ["胎体冠部经向合力 Nφ", fmt(s.carcass_n_phi_crown_n_per_mm, 2)+" N/mm"],
+    ["胎体胎圈经向合力 Nφ", fmt(s.carcass_n_phi_bead_n_per_mm, 2)+" N/mm"],
+    ["断面平衡残差", s.max_equilibrium_residual_n.toExponential(1)+" N"],
+    ["接地印痕估计面积", fmt(s.footprint_area_mm2, 0)+" mm²"],
+    ["单层带束 A11 / A66", `${fmt(b.A11_n_per_mm, 0)} / ${fmt(b.A66_n_per_mm, 0)} N/mm`],
+    ["拉剪耦合刚度 A16", fmt(b.A16_n_per_mm, 0)+" N/mm"],
+    ["当前层间胶 Gs", fmt(b.skim_shear_mpa, 3)+" MPa"],
+    ["起裂临界周向应变", fmt(100*b.critical_strain_onset, 3)+" %"]
+  ]);
+}
+
+async function runTire(){
+  $("tireMessage").textContent = "正在计算…";
+  $("tireRun").disabled = true;
+  const payload = Object.fromEntries(Object.keys(tireDefaults).map(k => [k, tireForm.elements.namedItem(k).valueAsNumber]));
+  try {
+    const r = await fetch("/api/tire_structure", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+    const data = await r.json();
+    if (!r.ok) throw Error(data.error);
+    tireResult = data;
+    renderTire();
+    $("tireMessage").textContent = "";
+  } catch (e) {
+    $("tireMessage").textContent = e.message;
+  } finally {
+    $("tireRun").disabled = false;
+  }
+}
+function applyTirePreset(key){
+  $("tirePreset").value = key;
+  const vals = {...tireDefaults, ...tirePresets[key]};
+  for (const k of Object.keys(vals)) tireForm.elements.namedItem(k).value = vals[k];
+  runTire();
+}
+tireForm.onsubmit = e => { e.preventDefault(); runTire(); };
+$("tirePreset").onchange = e => applyTirePreset(e.target.value);
+$("tireReset").onclick = () => applyTirePreset("tbr");
+
+function setTab(mode){
+  $("lab").hidden = mode !== "lab";
+  $("tire").hidden = mode !== "tire";
+  $("data").hidden = mode !== "data";
+  $("labTab").setAttribute("aria-pressed", String(mode === "lab"));
+  $("tireTab").setAttribute("aria-pressed", String(mode === "tire"));
+  $("dataTab").setAttribute("aria-pressed", String(mode === "data"));
+  if (mode === "lab") return update();
+  if (mode === "tire") return tireResult ? renderTire() : runTire();
+  if (benchmarks) return compare();
   fetch("/api/benchmarks").then(r=>r.json()).then(d=>{benchmarks=d;compare()})
     .catch(()=>{$("study").textContent="对照数据载入失败，请检查服务后重新选择此页。"});
 }
 $("dataset").onchange=compare;
-$("dataTab").onclick=()=>tab(true);
-$("labTab").onclick=()=>tab(false);
-new ResizeObserver(()=>{update();compare()}).observe(document.querySelector("main"));
+$("dataTab").onclick=()=>setTab("data");
+$("tireTab").onclick=()=>setTab("tire");
+$("labTab").onclick=()=>setTab("lab");
+new ResizeObserver(()=>{update();renderTire();compare()}).observe(document.querySelector("main"));
 run();

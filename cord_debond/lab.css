@@ -31,7 +31,7 @@ p,.muted,.read,.legend,.zoneNames,footer,.note{color:var(--muted);font-size:13px
 summary{cursor:pointer;font-weight:600}summary::marker{color:var(--teal)}
 label{display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:13px;margin-top:12px}
 label input{padding:5px;border-radius:6px;width:84px;border:1px solid #d8e2e7;background:#f8fafb;text-align:right}
-.submit{position:sticky;bottom:0;background:white;padding:14px 0 8px}
+.submit{position:static;background:white;padding:14px 0 8px}
 .primary{background:var(--teal);color:white;border:none;width:100%;padding:11px 0}.primary:hover{background:#085f5e;color:white}
 .note{font-size:12px}.pill{font-size:12px;border-radius:6px;background:var(--soft);color:#00655c;padding:4px 10px}
 #message:not(:empty){font-size:13px;color:#a13e15;margin-bottom:9px}
@@ -87,4 +87,12 @@ label input{width:92px}#compare{padding:13px}.actions button,select{font-size:13
 .rig-info span{color:var(--muted);font-size:12px;display:block}
 .rig-info b{font-size:16px;font-variant-numeric:tabular-nums;color:#11645e}
 #singleLegend:before{background:#8395ac}
+.select-row{margin:14px 0 4px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.select-row select{width:148px;padding:5px 8px;font-size:12px}
+#tireProperties{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;margin:14px 0}
+#tireProperties .between{padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+#tireInputs{padding:20px}#tirePreset{width:100%;margin:16px 0 3px;font-size:13px}
+#tireInputs details{border-bottom:1px solid var(--line);padding:10px 0}
+#tireInputs .submit{position:static;padding:12px 0 6px}
+#tireMessage:not(:empty){font-size:13px;color:#a13e15;margin-bottom:9px}
 @media(max-width:600px){.rig-info{grid-template-columns:1fr;gap:8px}.rig-info div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}.rig-info b{font-size:14px}}

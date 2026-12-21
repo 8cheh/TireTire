@@ -18,11 +18,17 @@ from cord_debond.pullout import (
     _end_interface_slip,
     debonding_slip,
     elastic_end_force,
+    folded_equilibrium_curve,
+    folded_equilibrium_slip,
+    folded_jump_threshold,
+    folded_softening_slip,
     fully_slid_slip,
     local_map_peak,
     matrix_compliance,
     propagation_force,
     propagating_wake_slip,
+    reverse_wake_front_force_drop,
+    snap_through_audit,
     snapback_slip,
     softening_slip,
     solve_arc_length,
@@ -640,3 +646,132 @@ def test_friction_wake_raises_the_end_force_with_debond_length():
         wake_force_gradient(condition),
         2.0 * np.pi * CORD_RADIUS * FRICTION_COEFFICIENT * 4.0,
     )
+
+
+def test_compliant_propagating_wake_unloads_and_reloads_with_front_force_drop():
+    """Issue #6: closed-form cosh unload, reload (stick + forward re-slide), and front force change."""
+    cases = (
+        (ServiceCondition(pressure_mpa=4.0), 160.0, 0.004),
+        (ServiceCondition(temperature_c=100.0, relative_humidity=0.8, pressure_mpa=4.0), 200.0, 0.004),
+    )
+    for condition, length, compliance in cases:
+        law = interface_at(condition)
+        problem = CordPullout(
+            length=length,
+            radius=CORD_RADIUS,
+            axial_stiffness=cord_modulus(condition) * np.pi * CORD_RADIUS**2,
+            cohesive=law,
+            n_nodes=401,
+            matrix_compliance=compliance,
+        )
+        stretch = 1.0 + compliance * law.stiffness
+        cap_u = stretch * 2.0 * law.residual_traction / law.stiffness
+        loaded, unloaded = 0.35, 0.28
+        rel_stick = unloaded + 0.5 * cap_u
+        rel_fwd = unloaded + 2.2 * cap_u
+        profiles: list[np.ndarray] = []
+        curve = solve_pullout(
+            problem, np.array([loaded, unloaded, rel_stick, rel_fwd]), profiles=profiles
+        )
+        z = curve.z
+        expected_un = reverse_wake_slip(problem, loaded, unloaded, z)
+        wake = np.isfinite(expected_un)
+        assert np.count_nonzero(wake) > 20
+        np.testing.assert_allclose(profiles[1][wake], expected_un[wake], atol=3e-5)
+
+        # Front force drop due to rubber stick layer reaching the front
+        front = length - float(curve.debond_length[0])
+        idx = int(np.argmin(np.abs(z - front)))
+        du_field = stretch * (profiles[1] - profiles[0])
+        df_fem = problem.axial_stiffness * (du_field[idx + 1] - du_field[idx - 1]) / (2.0 * (z[1] - z[0]))
+        df_ana = reverse_wake_front_force_drop(problem, loaded, unloaded)
+        assert df_ana < -5.0
+        np.testing.assert_allclose(df_fem, df_ana, rtol=5e-3)
+
+        # Pure-stick reload AND partial forward re-sliding reload
+        np.testing.assert_allclose(
+            profiles[2][wake], reload_wake_slip(problem, loaded, unloaded, rel_stick, z)[wake], atol=3e-5
+        )
+        np.testing.assert_allclose(
+            profiles[3][wake], reload_wake_slip(problem, loaded, unloaded, rel_fwd, z)[wake], atol=3e-5
+        )
+
+
+def test_folded_service_compliance_has_verifiable_closed_form_and_griffith_audit():
+    """Issue #5: folded softening closed-form, Griffith moving-front path, and snap-through audit."""
+    for cond in (
+        ServiceCondition(),
+        ServiceCondition(temperature_c=100.0, relative_humidity=0.8),
+    ):
+        problem = make_pullout(cond, n_nodes=161)
+        mid_slip = 0.5 * (problem.cohesive.delta_0 + problem.cohesive.delta_f)
+        profiles: list[np.ndarray] = []
+        curve = solve_interface_slip(problem, np.array([problem.cohesive.delta_0, mid_slip]), profiles=profiles)
+        assert len(profiles) == 2
+        expected = folded_softening_slip(problem, mid_slip, curve.z)
+        np.testing.assert_allclose(curve.slip, expected, atol=1e-7)
+
+    # Griffith equal-work moving front & snap-through reconciliation (both 0 MPa and 8 MPa)
+    for pressure in (0.0, 8.0):
+        problem = make_pullout(ServiceCondition(pressure_mpa=pressure), n_nodes=201)
+        u_star = folded_jump_threshold(problem)
+        assert u_star > problem.cohesive.delta_f
+        eq = folded_equilibrium_curve(problem, n_points=301)
+        if pressure == 0.0:
+            np.testing.assert_allclose(
+                np.trapezoid(eq.force, eq.end_slip),
+                2.0 * np.pi * problem.radius * problem.length * problem.cohesive.fracture_energy,
+                rtol=2e-4,
+            )
+        audit = snap_through_audit(problem)
+        assert audit["partial_griffith_exists_at_jump"] is False
+        assert audit["fully_slid_valid"] is True
+        assert audit["energy_release_mj"] > 100.0
+
+
+def test_soft_rubber_arc_length_passes_onset_fold_and_matches_interface_slip():
+    """Issue #7 & #9: soft-rubber arc-length crosses the folded onset corner and saves every profile."""
+    for cond in (
+        ServiceCondition(),
+        ServiceCondition(pressure_mpa=8.0),
+        ServiceCondition(temperature_c=100.0, pressure_mpa=8.0, relative_humidity=0.8),
+    ):
+        problem = make_pullout(cond, n_nodes=121)
+        profiles: list[np.ndarray] = []
+        arc = solve_arc_length(problem, step_length=0.2, n_steps=60, profiles=profiles)
+        assert arc.completed is True
+        assert arc.stop_reason == "end_separated"
+        assert len(profiles) == arc.end_slip.size
+        assert arc.end_slip.min() >= -1e-10
+        peak_idx = int(np.argmax(arc.end_slip))
+        assert arc.end_slip[-1] < arc.end_slip[peak_idx] - 0.5
+        if cond.pressure_mpa == 0.0:
+            mid = max(peak_idx + 1, arc.end_slip.size // 2)
+            np.testing.assert_allclose(
+                profiles[mid],
+                folded_softening_slip(problem, float(profiles[mid][-1]), arc.z),
+                atol=1e-6,
+            )
+
+
+def test_rigid_arc_length_never_leaves_pullout_branch_into_negative_displacement():
+    """Issue #11: hot/humid/pressurized rigid arc-length stays on positive pull-out branch."""
+    for cond in (
+        ServiceCondition(temperature_c=100.0, pressure_mpa=8.0, relative_humidity=0.8),
+        ServiceCondition(temperature_c=60.0, pressure_mpa=4.0, relative_humidity=0.4),
+        ServiceCondition(temperature_c=25.0, pressure_mpa=8.0, relative_humidity=0.0),
+        ServiceCondition(temperature_c=100.0, pressure_mpa=0.0, relative_humidity=0.8),
+    ):
+        problem = CordPullout(
+            length=EMBEDDED_LENGTH,
+            radius=CORD_RADIUS,
+            axial_stiffness=cord_modulus(cond) * np.pi * CORD_RADIUS**2,
+            cohesive=interface_at(cond),
+            n_nodes=121,
+        )
+        profiles: list[np.ndarray] = []
+        curve = solve_arc_length(problem, step_length=0.2, n_steps=96, profiles=profiles)
+        assert len(profiles) == curve.end_slip.size
+        assert float(np.min(curve.end_slip)) >= -1e-10
+        assert float(np.min(curve.force)) >= -1.0
+        assert np.all(np.diff(curve.debond_length) >= -1e-9)

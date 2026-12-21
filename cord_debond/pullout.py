@@ -43,6 +43,9 @@ class CordPullout:
 
     ``axial_stiffness`` is EA of the cord. Lengths and slips share one unit;
     tractions use force per area in that same unit system.
+    ``poisson_friction_decay`` is the optional Gao–Mai–Cotterell decay constant
+    ``λ = 2πr μ ω_p`` (1/length) accounting for cord Poisson contraction under
+    axial tension; 0 keeps pressure-independent Coulomb friction.
     """
 
     length: float
@@ -51,6 +54,7 @@ class CordPullout:
     cohesive: BilinearShearCohesive
     n_nodes: int = 201
     matrix_compliance: float = 0.0
+    poisson_friction_decay: float = 0.0
 
     def __post_init__(self) -> None:
         if self.length <= 0.0 or self.radius <= 0.0 or self.axial_stiffness <= 0.0:
@@ -59,6 +63,8 @@ class CordPullout:
             raise ValueError("n_nodes must be at least 5")
         if self.matrix_compliance < 0.0:
             raise ValueError("matrix compliance must be non-negative")
+        if self.poisson_friction_decay < 0.0:
+            raise ValueError("poisson friction decay must be non-negative")
 
 
 @dataclass(frozen=True)
@@ -76,10 +82,15 @@ class PulloutCurve:
     slip: np.ndarray
     slip_max: np.ndarray
     friction_slip: np.ndarray
+    stop_reason: str = "completed"
 
     @property
     def peak_force(self) -> float:
         return float(np.max(self.force)) if self.force.size else 0.0
+
+    @property
+    def completed(self) -> bool:
+        return self.stop_reason in ("completed", "fully_debonded", "end_separated")
 
 
 def fully_slid_slip(
@@ -90,14 +101,29 @@ def fully_slid_slip(
 ) -> np.ndarray:
     """Interface slip when every point slides at the residual shear.
 
-    ``forward=False`` is the opposite plateau, ``-μp``. Zero force at the free
-    end makes the cord displacement a parabola. The matrix shear then shifts
-    the interface slip by ``c τ``.
+    ``forward=False`` is the opposite plateau, ``-μp``. When
+    ``poisson_friction_decay == 0``, zero force at the free end makes the cord
+    displacement a parabola. When ``poisson_friction_decay > 0`` (forward
+    sliding with cord Poisson contraction), the exact Gao–Mai–Cotterell
+    exponential profile is returned.
     """
     residual = problem.cohesive.residual_traction
+    position = np.asarray(z, dtype=float)
+    lam = problem.poisson_friction_decay
+    if forward and lam > 0.0 and residual > 0.0:
+        # N'(z) = P μ p_0 - λ N(z) => N(z) = N_sat (1 - exp(-λ z)), N_sat = P μ p_0 / λ
+        perimeter = 2.0 * math.pi * problem.radius
+        n_sat = perimeter * residual / lam
+        length = problem.length
+        ea = problem.axial_stiffness
+        # u(z) = u(0) + [N_sat * z - (N_sat / λ)(1 - exp(-λ z))] / EA
+        delta_u_L = (n_sat * length - (n_sat / lam) * (1.0 - math.exp(-lam * length))) / ea
+        u_0 = end_displacement - delta_u_L
+        u_z = u_0 + (n_sat * position - (n_sat / lam) * (1.0 - np.exp(-lam * position))) / ea
+        tau_z = residual * np.exp(-lam * position)
+        return u_z - problem.matrix_compliance * tau_z
     if not forward:
         residual = -residual
-    position = np.asarray(z, dtype=float)
     cord = end_displacement - (
         np.pi * problem.radius * residual / problem.axial_stiffness
     ) * (problem.length**2 - position**2)
@@ -211,25 +237,111 @@ def stick_reload_slip(
     return unloaded + amplitude * np.cosh(beta * position)
 
 
-def _rigid_wake(problem: CordPullout, loaded_end: float) -> tuple[float, float, float, float, float, float]:
-    """Front, debond length, β, κ, stick cap, and tip slope for a rigid wake."""
-    if problem.matrix_compliance != 0.0:
-        raise ValueError("frictional wake solution is for a rigid matrix")
+def _cosh_ratio(beta: float, z: np.ndarray, ref: float) -> np.ndarray:
+    """Compute ``cosh(beta * z) / cosh(beta * ref)`` without overflow for large arguments."""
+    arg_z = np.asarray(z, dtype=float)
+    return (
+        np.exp(beta * (arg_z - ref))
+        * (1.0 + np.exp(-2.0 * beta * arg_z))
+        / (1.0 + math.exp(-2.0 * beta * ref))
+    )
+
+
+def _sinh_over_cosh(beta: float, z: float, ref: float) -> float:
+    """Compute ``sinh(beta * z) / cosh(beta * ref)`` without overflow for ``0 <= z <= ref``."""
+    return (
+        math.exp(beta * (z - ref))
+        * (1.0 - math.exp(-2.0 * beta * z))
+        / (1.0 + math.exp(-2.0 * beta * ref))
+    )
+
+
+def _propagating_wake_geometry(
+    problem: CordPullout, loaded_end: float
+) -> tuple[float, float, float, float, float, float, float]:
+    """Front, debond length, β, κ, stick cap, stretch, and tip slope for a propagating wake."""
     law = problem.cohesive
     residual = law.residual_traction
     if residual <= 0.0:
         raise ValueError("frictional wake solution needs friction")
-    if loaded_end <= law.delta_f:
+    compliance = problem.matrix_compliance
+    opening = law.delta_f + compliance * residual - loaded_end
+    if opening >= 0.0:
         raise ValueError("loaded end has not opened a frictional wake")
     beta = _transfer_constant(problem)
     kappa = math.pi * problem.radius * residual / problem.axial_stiffness
     cap = 2.0 * residual / law.stiffness
+    stretch = 1.0 + compliance * law.stiffness
     tip = propagation_force(problem) / problem.axial_stiffness
-    discriminant = tip**2 - 4.0 * kappa * (law.delta_f - loaded_end)
+    discriminant = tip**2 - 4.0 * kappa * opening
     if discriminant <= 0.0:
         raise ValueError("loaded end has not opened a frictional wake")
     debond = (-tip + math.sqrt(discriminant)) / (2.0 * kappa)
-    return problem.length - debond, debond, beta, kappa, cap, tip
+    if not 0.0 < debond < problem.length:
+        raise ValueError("steady wake does not fit in the embedment")
+    return problem.length - debond, debond, beta, kappa, cap, stretch, tip
+
+
+def _reverse_wake_front(
+    problem: CordPullout,
+    loaded_end: float,
+    end_slip: float,
+) -> tuple[float, float, float, float, float, float, float, float | None]:
+    """Locate the reverse-sliding front ``z_r`` for an unloaded propagating wake.
+
+    Returns ``(front, debond, beta, kappa, cap, stretch, tip, reverse_front)``.
+    ``reverse_front`` is ``None`` when the entire embedment remains inside the
+    Coulomb stick window.
+    """
+    if end_slip > loaded_end:
+        raise ValueError("end slip must not reload the propagating wake")
+    front, debond, beta, kappa, cap, stretch, tip = _propagating_wake_geometry(problem, loaded_end)
+    delta_u = end_slip - loaded_end
+    cap_u = stretch * cap
+    if delta_u >= -cap_u:
+        return front, debond, beta, kappa, cap, stretch, tip, None
+
+    def delta_end_at(reverse_front: float) -> float:
+        reach = problem.length - reverse_front
+        slope = -cap_u * beta * math.tanh(beta * reverse_front)
+        return -cap_u + slope * reach - 2.0 * kappa * reach**2
+
+    if delta_end_at(front) > delta_u:
+        raise ValueError("unload reaches the process zone ahead of the wake")
+    low = front
+    high = problem.length
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        if delta_end_at(mid) < delta_u:
+            low = mid
+        else:
+            high = mid
+    return front, debond, beta, kappa, cap, stretch, tip, 0.5 * (low + high)
+
+
+def reverse_wake_front_force_drop(
+    problem: CordPullout,
+    loaded_end: float,
+    end_slip: float,
+) -> float:
+    """Axial force change at the debond front ``z_f`` after unloading a propagating wake.
+
+    In a rigid matrix ``β (z_r - z_f) >> 1`` makes the change negligible; with
+    rubber compliance the stick layer reaches the front and reduces the front
+    force by ``EA Δu'(z_f)``.
+    """
+    front, _, beta, _, cap, stretch, _, reverse_front = _reverse_wake_front(
+        problem, loaded_end, end_slip
+    )
+    if reverse_front is None:
+        delta_u = end_slip - loaded_end
+        return float(
+            problem.axial_stiffness * beta * delta_u * _sinh_over_cosh(beta, front, problem.length)
+        )
+    cap_u = stretch * cap
+    return float(
+        -problem.axial_stiffness * beta * cap_u * _sinh_over_cosh(beta, front, reverse_front)
+    )
 
 
 def reverse_wake_slip(
@@ -240,59 +352,38 @@ def reverse_wake_slip(
 ) -> np.ndarray:
     """Interface slip in a frictional wake after the loaded end is released.
 
-    The front stays where the steady propagation force, including Alfano–Sacco
-    friction work, put it. On the failed wake the return map sticks across a
-    shear-lag layer ``sinh(β(z - z_f))`` and then slides at ``-μp``. The matrix
-    is rigid: a compliant annulus would spread that layer over the embedment.
-    Entries nearer the free end than the front are left undefined.
+    Valid for both rigid (``c = 0``) and compliant (``c > 0``) matrices. Under
+    Alfano–Sacco unloading, the intact zone, softening process zone, and stuck
+    wake all share the identical incremental stiffness ``K`` (series stiffness
+    ``K / (1 + c K)``), so the incremental cord displacement follows
+    ``A cosh(β z)`` up to the reverse-sliding front ``z_r`` and transitions to
+    ``Δu'' = -4κ`` on ``[z_r, L]``. Entries nearer the free end than the debond
+    front ``z_f`` are left undefined (NaN).
     """
-    if end_slip > loaded_end:
-        raise ValueError("end slip must not reload the propagating wake")
-    front, debond, beta, kappa, cap, tip = _rigid_wake(problem, loaded_end)
+    front, _, beta, kappa, cap, stretch, tip, reverse_front = _reverse_wake_front(
+        problem, loaded_end, end_slip
+    )
     law = problem.cohesive
+    compliance = problem.matrix_compliance
     position = np.asarray(z, dtype=float)
     slip = np.full(position.shape, np.nan, dtype=float)
     wake = position >= front
+    gap = position[wake] - front
+    base = law.delta_f + tip * gap + kappa * gap**2
 
-    def loading_gap(gap: np.ndarray) -> np.ndarray:
-        return law.delta_f + tip * gap + kappa * gap**2
-
-    if end_slip >= loaded_end - cap:
-        amplitude = (end_slip - loaded_end) / math.sinh(beta * debond)
-        gap = position[wake] - front
-        slip[wake] = loading_gap(gap) + amplitude * np.sinh(beta * gap)
+    if reverse_front is None:
+        delta_u = end_slip - loaded_end
+        delta_slip = (delta_u / stretch) * _cosh_ratio(beta, position[wake], problem.length)
+        slip[wake] = base + delta_slip
         return slip
 
-    def end_of(reverse_front: float) -> float:
-        stick = reverse_front - front
-        slope = -cap * beta / math.tanh(beta * stick)
-        gap = reverse_front - front
-        slip_front = law.delta_f + tip * gap + kappa * gap**2 - cap
-        deriv = tip + 2.0 * kappa * gap + slope
-        reach = problem.length - reverse_front
-        return slip_front + deriv * reach - kappa * reach**2
-
-    low = front + 1.0e-8
-    high = problem.length
-    if end_of(low) > end_slip:
-        raise ValueError("unload reaches the process zone ahead of the wake")
-    for _ in range(60):
-        mid = 0.5 * (low + high)
-        if end_of(mid) > end_slip:
-            high = mid
-        else:
-            low = mid
-    reverse_front = 0.5 * (low + high)
-    stick = reverse_front - front
-    gap = position[wake] - front
-    base = loading_gap(gap)
-    extra = -cap * np.sinh(beta * gap) / math.sinh(beta * stick)
-    slope = -cap * beta / math.tanh(beta * stick)
-    reach = position[wake] - reverse_front
-    slip_front = law.delta_f + tip * stick + kappa * stick**2 - cap
-    deriv = tip + 2.0 * kappa * stick + slope
-    reverse = slip_front + deriv * reach - kappa * reach**2
-    slip[wake] = np.where(position[wake] <= reverse_front, base + extra, reverse)
+    cap_u = stretch * cap
+    stuck_delta = -cap * _cosh_ratio(beta, np.minimum(position[wake], reverse_front), reverse_front)
+    reach = np.maximum(position[wake] - reverse_front, 0.0)
+    slope = -cap_u * beta * math.tanh(beta * reverse_front)
+    reverse_du = -cap_u + slope * reach - 2.0 * kappa * reach**2
+    reverse_delta = reverse_du + 2.0 * compliance * law.residual_traction
+    slip[wake] = base + np.where(position[wake] <= reverse_front, stuck_delta, reverse_delta)
     return slip
 
 
@@ -303,24 +394,60 @@ def reload_wake_slip(
     end_slip: float,
     z: np.ndarray,
 ) -> np.ndarray:
-    """Interface slip when a released frictional wake reloads inside the cap.
+    """Interface slip when a released frictional wake is reloaded.
 
-    Alfano–Sacco freezes the inelastic slip, so the increment that vanishes at
-    the front is ``A sinh(β(z - z_f))``. The step has to stay between the
-    released end slip and the earlier forward-sliding slip, and inside ``2μp/K``.
+    Valid for both rigid and compliant matrices. While the reload increment
+    stays within ``(1 + c K) · 2μp / K``, Alfano–Sacco freezes the inelastic
+    slip across the entire embedment and adds the exact hyperbolic increment
+    ``(Δu / (1 + c K)) · cosh(β z) / cosh(β L)``. If a prior unload created a
+    reverse-sliding zone ``[z_r, L]`` and reload exceeds the stick window while
+    staying below ``loaded_end``, a forward re-sliding front ``z_f2 >= z_r`` is
+    solved symmetrically.
     """
     if end_slip < unloaded_end:
         raise ValueError("end slip must not unload the released wake")
-    cap = 2.0 * problem.cohesive.residual_traction / problem.cohesive.stiffness
-    if end_slip > min(loaded_end, unloaded_end + cap):
-        raise ValueError("reload leaves the Coulomb stick window")
-    front, debond, beta, _, _, _ = _rigid_wake(problem, loaded_end)
+    if end_slip > loaded_end + 1e-12 * max(1.0, abs(loaded_end)):
+        raise ValueError("reload exceeds the prior forward-sliding displacement")
+    _, _, beta, kappa, cap, stretch, _, reverse_front = _reverse_wake_front(
+        problem, loaded_end, unloaded_end
+    )
     base = reverse_wake_slip(problem, loaded_end, unloaded_end, z)
-    amplitude = (end_slip - unloaded_end) / math.sinh(beta * debond)
     position = np.asarray(z, dtype=float)
     slip = base.copy()
     wake = np.isfinite(base)
-    slip[wake] = base[wake] + amplitude * np.sinh(beta * (position[wake] - front))
+    delta_u = end_slip - unloaded_end
+    cap_u = stretch * cap
+    if delta_u <= cap_u + 1e-12 * max(1.0, cap_u):
+        slip[wake] = base[wake] + (delta_u / stretch) * _cosh_ratio(
+            beta, position[wake], problem.length
+        )
+        return slip
+
+    if reverse_front is None:
+        raise ValueError("reload leaves the Coulomb stick window")
+
+    def reload_end_at(forward_front: float) -> float:
+        reach = problem.length - forward_front
+        slope = cap_u * beta * math.tanh(beta * forward_front)
+        return cap_u + slope * reach + 2.0 * kappa * reach**2
+
+    if reload_end_at(reverse_front) < delta_u:
+        raise ValueError("reload leaves the reversed-wake Coulomb window")
+    low = reverse_front
+    high = problem.length
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        if reload_end_at(mid) > delta_u:
+            low = mid
+        else:
+            high = mid
+    forward_front = 0.5 * (low + high)
+    stuck_delta = cap * _cosh_ratio(beta, np.minimum(position[wake], forward_front), forward_front)
+    reach = np.maximum(position[wake] - forward_front, 0.0)
+    slope = cap_u * beta * math.tanh(beta * forward_front)
+    forward_du = cap_u + slope * reach + 2.0 * kappa * reach**2
+    forward_delta = forward_du - 2.0 * problem.matrix_compliance * problem.cohesive.residual_traction
+    slip[wake] = base[wake] + np.where(position[wake] <= forward_front, stuck_delta, forward_delta)
     return slip
 
 
@@ -752,7 +879,250 @@ def solve_pullout(
         reset_inelastic(token)
 
 
-def solve_arc_length(problem: CordPullout, step_length: float, n_steps: int) -> PulloutCurve:
+def _is_folded_map(problem: CordPullout) -> bool:
+    """True when matrix compliance folds the monotonic ``u(δ) = δ + c τ(δ)`` map."""
+    if problem.matrix_compliance <= 0.0:
+        return False
+    law = problem.cohesive
+    span = law.delta_f - law.delta_0
+    if problem.matrix_compliance * (law.excess_peak / span) >= 1.0:
+        return True
+    # With friction, check whether the steepest softening slope near δ_f folds u(δ).
+    slope_at_end = float(law._loading_slope(np.array([law.delta_f]))[0])
+    return 1.0 + problem.matrix_compliance * slope_at_end <= 0.0
+
+
+def folded_softening_slip(
+    problem: CordPullout,
+    end_interface_slip: float,
+    z: np.ndarray,
+) -> np.ndarray:
+    """Closed-form interface slip on the post-fold loaded-end snap-back branch.
+
+    When matrix compliance folds ``u(δ) = δ + c τ(δ)`` past onset (for example
+    under service rubber shear ``c ≈ 0.18 mm/MPa``), a smooth continuous
+    softening zone is impossible because ``EA u'' = 2πr τ >= 0`` requires ``u``
+    to increase with ``z`` while ``du/dδ < 0``. Instead, on the localized
+    post-fold branch traced by ``solve_interface_slip`` and soft-rubber
+    ``solve_arc_length`` (zero friction), the loaded end softens to
+    ``end_interface_slip`` while the bonded interior ``z < L`` unloads
+    elastically with ``u(z) = u_L cosh(β z) / cosh(β L)``.
+    """
+    law = problem.cohesive
+    if law.residual_traction != 0.0:
+        raise ValueError("folded softening closed-form field is for a frictionless interface")
+    if not _is_folded_map(problem):
+        raise ValueError("matrix compliance does not fold the softening map")
+    if not law.delta_0 <= end_interface_slip <= law.delta_f:
+        raise ValueError("end interface slip must lie in [delta_0, delta_f]")
+    traction = float(law.envelope(end_interface_slip))
+    end_cord = float(end_interface_slip) + problem.matrix_compliance * traction
+    position = np.asarray(z, dtype=float)
+    beta = _transfer_constant(problem)
+    stretch = 1.0 + problem.matrix_compliance * law.stiffness
+    interior = (end_cord / stretch) * _cosh_ratio(beta, position, problem.length)
+    return np.where(position >= problem.length - 1e-12 * problem.length, float(end_interface_slip), interior)
+
+
+def folded_jump_threshold(problem: CordPullout) -> float:
+    """Maxwell / Griffith equal-forward-work cord displacement ``u_*`` for a folded interface.
+
+    At a sharp moving debond front ``z = a``, intact shear-lag energy
+    ``½ K_eff u_*²`` balances Alfano–Sacco separation work plus post-separation
+    sliding friction and residual matrix shear storage:
+
+        ½ K_eff u_*² = G_sep + μp (u_* - δ_f - c μp) + ½ c (μp)².
+    """
+    if not _is_folded_map(problem):
+        raise ValueError("equal-work moving front applies when matrix compliance folds the local map")
+    law = problem.cohesive
+    compliance = problem.matrix_compliance
+    k_eff = law.stiffness / (1.0 + compliance * law.stiffness)
+    residual = law.residual_traction
+    sep_work = _separation_work(law)
+    discriminant = residual**2 + 2.0 * k_eff * (
+        sep_work - residual * law.delta_f - 0.5 * compliance * residual**2
+    )
+    if discriminant < 0.0:
+        raise ValueError("no real Maxwell equal-work threshold for these parameters")
+    u_star = (residual + math.sqrt(discriminant)) / k_eff
+    u_f = law.delta_f + compliance * residual
+    if u_star < u_f - 1e-9:
+        raise ValueError("equal-work threshold lies below the fully separated sliding branch")
+    return float(max(u_star, u_f))
+
+
+def folded_equilibrium_slip(
+    problem: CordPullout,
+    debond_length: float,
+    z: np.ndarray,
+) -> tuple[np.ndarray, float, float]:
+    """Continuum Maxwell/Griffith moving-front field for a folded compliant interface.
+
+    Returns ``(interface_slip, end_displacement, end_force)`` at ``debond_length``
+    ``d ∈ [0, L]``. Intact bond ``[0, L - d]`` obeys ``u = u_* cosh(β z) / cosh(β a)``
+    with tip force ``EA β u_* tanh(β a)``; behind the sharp front ``(a, L]``,
+    constant Coulomb friction ``μp`` yields the exact quadratic wake.
+    """
+    if not 0.0 <= debond_length <= problem.length:
+        raise ValueError("debond length must lie within [0, length]")
+    law = problem.cohesive
+    compliance = problem.matrix_compliance
+    residual = law.residual_traction
+    u_star = folded_jump_threshold(problem)
+    beta = _transfer_constant(problem)
+    stretch = 1.0 + compliance * law.stiffness
+    kappa = math.pi * problem.radius * residual / problem.axial_stiffness
+    front = problem.length - float(debond_length)
+    tip_slope = beta * u_star * math.tanh(beta * front)
+    tip_force = problem.axial_stiffness * tip_slope
+    end_displacement = u_star + tip_slope * debond_length + kappa * debond_length**2
+    end_force = tip_force + 2.0 * math.pi * problem.radius * residual * debond_length
+
+    position = np.asarray(z, dtype=float)
+    intact_u = u_star * _cosh_ratio(beta, np.minimum(position, front), front)
+    intact_slip = intact_u / stretch
+    gap = np.maximum(position - front, 0.0)
+    wake_u = u_star + tip_slope * gap + kappa * gap**2
+    wake_slip = wake_u - compliance * residual
+    if front <= 0.0:
+        slip = wake_slip
+    elif front >= problem.length:
+        slip = intact_slip
+    else:
+        slip = np.where(position <= front, intact_slip, wake_slip)
+    return slip, float(end_displacement), float(end_force)
+
+
+def folded_equilibrium_curve(
+    problem: CordPullout,
+    n_points: int = 81,
+) -> PulloutCurve:
+    """Full Maxwell/Griffith moving-front equilibrium curve for a folded interface.
+
+    Starts at the elastic segment up to ``u_*``, sweeps ``debond_length`` from
+    ``0`` to ``L`` along the equal-work front, and ends at full sliding.
+    """
+    if n_points < 5:
+        raise ValueError("n_points must be at least 5")
+    z = np.linspace(0.0, problem.length, problem.n_nodes)
+    u_star = folded_jump_threshold(problem)
+    elastic_n = max(2, n_points // 5)
+    debond_n = n_points - elastic_n
+    disps: list[float] = []
+    forces: list[float] = []
+    debonds: list[float] = []
+    for u_val in np.linspace(0.0, u_star, elastic_n, endpoint=False):
+        disps.append(float(u_val))
+        forces.append(float(elastic_end_force(problem, float(u_val))))
+        debonds.append(0.0)
+    slip = np.zeros_like(z)
+    for d_val in np.linspace(0.0, problem.length, debond_n):
+        slip, end_u, end_f = folded_equilibrium_slip(problem, float(d_val), z)
+        disps.append(end_u)
+        forces.append(end_f)
+        debonds.append(float(d_val))
+    law = problem.cohesive
+    friction_slip = np.maximum(slip - law.residual_traction / law.stiffness, 0.0)
+    return PulloutCurve(
+        z=z,
+        end_slip=np.array(disps),
+        force=np.array(forces),
+        debond_length=np.array(debonds),
+        slip=slip,
+        slip_max=np.maximum(slip, 0.0),
+        friction_slip=friction_slip,
+        stop_reason="fully_debonded",
+    )
+
+
+def _envelope_work_density(law: BilinearShearCohesive, slip: np.ndarray) -> np.ndarray:
+    """Exact forward work integral ``∫_0^δ τ_env(s) ds`` for Alfano–Sacco."""
+    s = np.maximum(np.asarray(slip, dtype=float), 0.0)
+    d0 = law.delta_0
+    df = law.delta_f
+    span = df - d0
+    k = law.stiffness
+    peak = law.excess_peak
+    res = law.residual_traction
+
+    elastic = np.minimum(s, d0)
+    work = 0.5 * k * elastic**2
+
+    soft = np.clip(s, d0, df)
+    in_soft = s > d0
+    if np.any(in_soft):
+        ss = soft[in_soft]
+        # Cohesive part: peak * ((ss - d0) - (ss - d0)^2 / (2 * span))
+        ds = ss - d0
+        cohesive_w = peak * (ds - 0.5 * ds**2 / span)
+        # Friction part: res * (df / span) * ((ss - d0) - d0 * ln(ss / d0))
+        friction_w = res * (df / span) * (ds - d0 * np.log(ss / d0)) if res > 0.0 else 0.0
+        work[in_soft] += cohesive_w + friction_w
+
+    past = np.maximum(s - df, 0.0)
+    work += res * past
+    return work
+
+
+def snap_through_audit(problem: CordPullout, u_jump: float | None = None) -> dict[str, float | bool]:
+    """Audit the displacement-control snap from the local fold to full sliding.
+
+    Compares the metastable pre-jump state just below ``u_limit`` against the
+    post-jump ``fully_slid_slip`` state at the same cord displacement, checking:
+    1. Whether any partially-debonded Griffith/Maxwell equilibrium exists at ``u_jump``;
+    2. Total internal work (cord strain energy + matrix shear energy + forward
+       Alfano–Sacco interface work) before and after the jump, verifying that
+       the dynamic release ``W_before - W_after >= 0`` requires no external energy.
+    """
+    limit_u, _ = local_map_peak(problem)
+    target = float(limit_u if u_jump is None else u_jump)
+    law = problem.cohesive
+    z = np.linspace(0.0, problem.length, problem.n_nodes)
+    pre_u = min(target, 0.999 * limit_u)
+    pre_curve = solve_pullout(problem, np.array([pre_u]))
+    post_slip = fully_slid_slip(problem, target, z, forward=True)
+    post_force = 2.0 * math.pi * problem.radius * law.residual_traction * problem.length
+
+    def total_work(slip_field: np.ndarray, slip_max_field: np.ndarray) -> float:
+        traction, _ = law.response(slip_field, slip_max_field)
+        u_field = slip_field + problem.matrix_compliance * traction
+        du_dz = np.gradient(u_field, z)
+        axial_energy = 0.5 * problem.axial_stiffness * du_dz**2
+        interface_energy = (
+            2.0
+            * math.pi
+            * problem.radius
+            * (0.5 * problem.matrix_compliance * traction**2 + _envelope_work_density(law, slip_field))
+        )
+        return float(np.trapezoid(axial_energy + interface_energy, z))
+
+    w_before = total_work(pre_curve.slip, pre_curve.slip_max)
+    w_after = total_work(post_slip, np.maximum(post_slip, law.delta_f))
+    griffith = folded_equilibrium_curve(problem, n_points=121) if _is_folded_map(problem) else None
+    max_griffith_u = float(np.max(griffith.end_slip)) if griffith is not None else float("nan")
+    return {
+        "u_limit": float(limit_u),
+        "u_jump": target,
+        "force_before": float(pre_curve.force[-1]),
+        "force_after": float(post_force),
+        "work_before_mj": w_before,
+        "work_after_mj": w_after,
+        "energy_release_mj": float(w_before - w_after),
+        "max_griffith_u": max_griffith_u,
+        "partial_griffith_exists_at_jump": bool(
+            griffith is not None and max_griffith_u >= target - 1e-9
+        ),
+        "fully_slid_valid": bool(np.min(post_slip) >= law.delta_f - 1e-9),
+    }
+
+
+def solve_arc_length(
+    problem: CordPullout,
+    step_length: float,
+    n_steps: int,
+    profiles: list[np.ndarray] | None = None,
+) -> PulloutCurve:
     """Trace the equilibrium path with Crisfield's cylindrical arc-length.
 
     The constraint and the corrector follow the open-source implementation in
@@ -760,6 +1130,13 @@ def solve_arc_length(problem: CordPullout, step_length: float, n_steps: int) -> 
     interface-slip increment only, and the end force is an extra unknown.
     A rejected step is retried at half the length, then the length grows back
     toward ``step_length``. The end displacement may decrease.
+
+    Supports both rigid/unfolded matrices and folded soft-rubber matrices (where
+    ``u(δ) = δ + c τ(δ)`` turns back past the local fold). Guards against
+    spurious unloading bifurcations that freeze debond length and drive the
+    loaded end into negative displacement or compression. When ``profiles`` is
+    given, the interface-slip field at step 0 and every converged step is
+    appended to it.
     """
     if step_length <= 0.0:
         raise ValueError("step length must be positive")
@@ -767,39 +1144,93 @@ def solve_arc_length(problem: CordPullout, step_length: float, n_steps: int) -> 
         raise ValueError("n_steps must be at least 1")
 
     z = np.linspace(0.0, problem.length, problem.n_nodes)
+    law = problem.cohesive
     slip = np.zeros(problem.n_nodes)
     slip_max = np.zeros(problem.n_nodes)
     friction_slip = np.zeros(problem.n_nodes)
     load = 0.0
+    peak_load = 0.0
     previous_increment: np.ndarray | None = None
+    folded = _is_folded_map(problem)
+    _, limit_slip = local_map_peak(problem) if folded else (0.0, law.delta_0)
+    span = law.delta_f - law.delta_0
+    passed_fold = False
     length = float(step_length)
     cuts = 0
     displacements: list[float] = [0.0]
     forces: list[float] = [0.0]
     debonds: list[float] = [0.0]
+    if profiles is not None:
+        profiles.append(np.array(slip, copy=True))
+    stop_reason = "step_limit"
     token = bind_inelastic(friction_slip)
     try:
         completed = 0
         while completed < n_steps:
+            if float(np.min(slip_max)) >= law.delta_f:
+                stop_reason = "fully_debonded"
+                break
+            if folded and passed_fold and slip[-1] >= law.delta_f - 1e-9:
+                stop_reason = "end_separated"
+                break
+            friction_backup = friction_slip.copy()
             try:
-                slip, slip_max, load, previous_increment, displacement = _arc_step(
-                    problem, z, slip, slip_max, load, previous_increment, length
-                )
+                if folded and not passed_fold:
+                    trial, new_load, increment, crossed = _folded_approach_or_cross_step(
+                        problem, z, slip, slip_max, load, previous_increment, length, limit_slip
+                    )
+                else:
+                    step_try = length
+                    if folded and passed_fold and slip[-1] < law.delta_f:
+                        step_try = min(length, 0.15 * span, law.delta_f - float(slip[-1]))
+                    trial, new_load, increment = _arc_step(
+                        problem, z, slip, slip_max, load, previous_increment, step_try
+                    )
+                    crossed = False
+                    if folded and _localized_away_from_the_load(trial):
+                        raise PulloutSolverError("arc-length localized away from the loaded end")
+
+                updated_max = np.maximum(slip_max, trial)
+                displacement = float(_cord_displacement(problem, trial, updated_max)[-1])
+                progress = float(np.max(trial - slip_max))
+                if progress <= 1e-10 * max(law.delta_0, 1.0):
+                    raise PulloutSolverError("arc-length left the pull-out branch (pure unloading)")
+                if displacement < -1e-10:
+                    raise PulloutSolverError("arc-length crossed into negative end displacement")
+                if new_load < -1e-4 * max(1.0, peak_load):
+                    raise PulloutSolverError("arc-length crossed into compressive end force")
+                law.commit_inelastic(trial)
             except PulloutSolverError:
+                friction_slip[:] = friction_backup
                 cuts += 1
                 if cuts > 8:
+                    stop_reason = "branch_terminated"
                     break
                 length *= 0.5
                 continue
+            slip = trial
+            slip_max = updated_max
+            load = new_load
+            peak_load = max(peak_load, load)
+            previous_increment = increment
+            if crossed:
+                passed_fold = True
             displacements.append(displacement)
             forces.append(load)
             debonds.append(_debond_length(problem, z, slip_max))
+            if profiles is not None:
+                profiles.append(np.array(slip, copy=True))
             completed += 1
             cuts = 0
             length = min(length * 1.2, step_length)
 
         if completed == 0:
             raise PulloutSolverError("arc-length continuation did not converge")
+        if stop_reason == "step_limit":
+            if float(np.min(slip_max)) >= law.delta_f:
+                stop_reason = "fully_debonded"
+            elif folded and passed_fold and slip[-1] >= law.delta_f - 1e-9:
+                stop_reason = "end_separated"
         return PulloutCurve(
             z=z,
             end_slip=np.array(displacements),
@@ -808,18 +1239,24 @@ def solve_arc_length(problem: CordPullout, step_length: float, n_steps: int) -> 
             slip=slip,
             slip_max=slip_max,
             friction_slip=friction_slip.copy(),
+            stop_reason=stop_reason,
         )
     finally:
         reset_inelastic(token)
 
 
-def solve_interface_slip(problem: CordPullout, end_slips: np.ndarray) -> PulloutCurve:
+def solve_interface_slip(
+    problem: CordPullout,
+    end_slips: np.ndarray,
+    profiles: list[np.ndarray] | None = None,
+) -> PulloutCurve:
     """Advance the loaded-end interface slip and report the cord displacement.
 
     This is indirect displacement control: the opening at the softening end is
     the controlled quantity, so the load-point displacement can snap back.
     ``end_slips`` are those interface slips. The returned ``end_slip`` array is
-    the cord displacement, and it may decrease.
+    the cord displacement, and it may decrease. When ``profiles`` is given,
+    each converged interface-slip field is appended to it.
     """
     targets = np.asarray(end_slips, dtype=float)
     if targets.ndim != 1 or targets.size == 0:
@@ -843,6 +1280,8 @@ def solve_interface_slip(problem: CordPullout, end_slips: np.ndarray) -> Pullout
             displacements.append(float(_cord_displacement(problem, slip, slip_max)[-1]))
             forces.append(_end_force(problem, z, slip, slip_max))
             debonds.append(_debond_length(problem, z, slip_max))
+            if profiles is not None:
+                profiles.append(np.array(slip, copy=True))
         return PulloutCurve(
             z=z,
             end_slip=np.array(displacements),
@@ -1151,6 +1590,11 @@ def _assemble(
     diag[0] = -2.0 * coupling * displacement_slope[0] - interface * slope[0]
     upper[0] = 2.0 * coupling * displacement_slope[1]
 
+    lam = problem.poisson_friction_decay
+    if lam > 0.0:
+        damage = problem.cohesive._damage(np.maximum(slip_max, full))
+        forward_slide = (damage > 0.0) & (traction > 0.0)
+        half_step = 0.5 * problem.axial_stiffness / spacing
     for index in range(1, count):
         residual[index] = (
             coupling * (displacement[index - 1] - 2.0 * displacement[index] + displacement[index + 1])
@@ -1160,6 +1604,21 @@ def _assemble(
         diag[index] = -2.0 * coupling * displacement_slope[index] - interface * slope[index]
         if index + 1 < count:
             upper[index] = coupling * displacement_slope[index + 1]
+        if lam > 0.0 and forward_slide[index]:
+            axial_force = half_step * (displacement[index + 1] - displacement[index - 1])
+            if axial_force > 0.0:
+                factor = lam * damage[index]
+                # Clamp so Poisson contraction never turns forward friction negative
+                max_drop = interface * traction[index]
+                drop = factor * axial_force
+                if drop < max_drop:
+                    residual[index] += drop
+                    lower[index] -= factor * half_step * displacement_slope[index - 1]
+                    if index + 1 < count:
+                        upper[index] += factor * half_step * displacement_slope[index + 1]
+                else:
+                    residual[index] += max_drop
+                    diag[index] += interface * slope[index]
     return residual, lower, diag, upper
 
 
@@ -1351,24 +1810,32 @@ def _end_force(
 ) -> float:
     """End force balancing the shear traction integrated along the embedment."""
     traction, _ = problem.cohesive.response(slip, slip_max)
-    return float(np.trapezoid(2.0 * np.pi * problem.radius * traction, z))
+    interface = 2.0 * np.pi * problem.radius
+    if problem.poisson_friction_decay > 0.0:
+        lam = problem.poisson_friction_decay
+        damage = problem.cohesive._damage(np.maximum(slip_max, slip))
+        u_field = slip + problem.matrix_compliance * traction
+        axial_force = problem.axial_stiffness * np.gradient(u_field, z)
+        reduction = np.where(
+            (damage > 0.0) & (traction > 0.0) & (axial_force > 0.0),
+            (lam / interface) * damage * axial_force,
+            0.0,
+        )
+        traction = np.where(traction > 0.0, np.maximum(0.0, traction - reduction), traction)
+    return float(np.trapezoid(interface * traction, z))
 
 
-def _arc_step(
+def _crisfield_corrector(
     problem: CordPullout,
     z: np.ndarray,
     slip: np.ndarray,
     slip_max: np.ndarray,
     load: float,
-    previous_increment: np.ndarray | None,
+    tangent: np.ndarray,
+    direction: float,
     step_length: float,
-) -> tuple[np.ndarray, np.ndarray, float, np.ndarray, float]:
-    """One Crisfield step. Damage committed in ``slip_max`` stays fixed inside it."""
-    residual, lower, diag, upper, load_pattern = _assemble_force(problem, z, slip, slip_max)
-    tangent = _solve_tridiagonal(lower, diag, upper, load_pattern)
-    direction = 1.0
-    if previous_increment is not None and float(np.dot(tangent, previous_increment)) < 0.0:
-        direction = -1.0
+) -> tuple[np.ndarray, float, np.ndarray]:
+    """One Crisfield cylindrical arc-length predictor-corrector step without committing history."""
     tangent_norm = float(np.linalg.norm(tangent))
     if tangent_norm == 0.0 or not np.isfinite(tangent_norm):
         raise PulloutSolverError("arc-length tangent is undefined")
@@ -1387,10 +1854,7 @@ def _arc_step(
         residual_norm = float(np.linalg.norm(residual))
         scale = max(1.0, abs(load + accumulated_load) * float(np.linalg.norm(load_pattern)))
         if residual_norm <= tolerance * scale:
-            updated_max = np.maximum(slip_max, trial)
-            problem.cohesive.commit_inelastic(trial)
-            displacement = _cord_displacement(problem, trial, updated_max)[-1]
-            return trial, updated_max, load + accumulated_load, increment, float(displacement)
+            return trial, load + accumulated_load, increment
         if not np.isfinite(residual_norm):
             raise PulloutSolverError("arc-length residual is not finite")
         if first_residual is None:
@@ -1423,6 +1887,90 @@ def _arc_step(
             increment = second_step
             accumulated_load += second
     raise PulloutSolverError("arc-length iteration did not converge")
+
+
+def _folded_approach_or_cross_step(
+    problem: CordPullout,
+    z: np.ndarray,
+    slip: np.ndarray,
+    slip_max: np.ndarray,
+    load: float,
+    previous_increment: np.ndarray | None,
+    step_length: float,
+    limit_slip: float,
+) -> tuple[np.ndarray, float, np.ndarray, bool]:
+    """Advance cleanly to the folded onset/limit corner and step across it into snap-back."""
+    law = problem.cohesive
+    span = law.delta_f - law.delta_0
+    eval_slip = slip
+    if previous_increment is not None:
+        prev_norm = float(np.linalg.norm(previous_increment))
+        if prev_norm > 0.0:
+            eval_slip = slip + (1.0e-9 / prev_norm) * previous_increment
+    _, lower, diag, upper, load_pattern = _assemble_force(problem, z, eval_slip, slip_max)
+    tan0 = _solve_tridiagonal(lower, diag, upper, load_pattern)
+    tnorm0 = float(np.linalg.norm(tan0))
+
+    if slip[-1] < law.delta_0 * (1.0 - 1.0e-6):
+        gap0 = law.delta_0 - float(slip[-1])
+        pred = (step_length / tnorm0) * float(tan0[-1]) if tnorm0 > 0.0 else 0.0
+        if pred > gap0 and tan0[-1] > 0.0:
+            scale = gap0 / float(tan0[-1])
+            trial = slip + scale * tan0
+            return trial, load + scale, trial - slip, False
+        trial, new_load, inc = _crisfield_corrector(
+            problem, z, slip, slip_max, load, tan0, 1.0, step_length
+        )
+        return trial, new_load, inc, False
+
+    if slip[-1] >= limit_slip * (1.0 - 1.0e-4) or tan0[-1] <= 0.0:
+        eval_fold = slip.copy()
+        eval_fold[:-1] = np.maximum(0.0, slip[:-1] - 1.0e-8)
+        eval_fold[-1] = min(
+            law.delta_f * 0.99, max(float(slip[-1]), limit_slip) + max(2.0e-4 * span, 2.0e-5)
+        )
+        _, lower, diag, upper, load_pattern = _assemble_force(problem, z, eval_fold, slip_max)
+        tangent = _solve_tridiagonal(lower, diag, upper, load_pattern)
+        direction = 1.0 if tangent[-1] > 0.0 else -1.0
+        step_try = min(step_length, 0.15 * span, 0.25 * (law.delta_f - float(slip[-1])))
+        trial, new_load, inc = _crisfield_corrector(
+            problem, z, slip, slip_max, load, tangent, direction, step_try
+        )
+        if _localized_away_from_the_load(trial) or trial[-1] <= slip[-1]:
+            raise PulloutSolverError("arc-length did not cross the soft-rubber onset fold")
+        return trial, new_load, inc, True
+
+    gap_fold = limit_slip - float(slip[-1])
+    step_try = min(step_length, max(gap_fold * tnorm0 / max(abs(float(tan0[-1])), 1.0e-12), 1.0e-5))
+    trial, new_load, inc = _crisfield_corrector(
+        problem, z, slip, slip_max, load, tan0, 1.0, step_try
+    )
+    if _localized_away_from_the_load(trial):
+        raise PulloutSolverError("arc-length localized away from the loaded end")
+    return trial, new_load, inc, False
+
+
+def _arc_step(
+    problem: CordPullout,
+    z: np.ndarray,
+    slip: np.ndarray,
+    slip_max: np.ndarray,
+    load: float,
+    previous_increment: np.ndarray | None,
+    step_length: float,
+) -> tuple[np.ndarray, float, np.ndarray]:
+    """One Crisfield step with directional tangent evaluation at active yield boundaries."""
+    eval_slip = slip
+    if previous_increment is not None:
+        prev_norm = float(np.linalg.norm(previous_increment))
+        if prev_norm > 0.0:
+            eval_slip = slip + (1.0e-9 / prev_norm) * previous_increment
+    _, lower, diag, upper, load_pattern = _assemble_force(problem, z, eval_slip, slip_max)
+    tangent = _solve_tridiagonal(lower, diag, upper, load_pattern)
+    direction = 1.0
+    if previous_increment is not None and float(np.dot(tangent, previous_increment)) < 0.0:
+        direction = -1.0
+    return _crisfield_corrector(problem, z, slip, slip_max, load, tangent, direction, step_length)
 
 
 def _assemble_force(

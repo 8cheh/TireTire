@@ -2,17 +2,15 @@
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="72" y="28" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="18" fill="#111827">弧长路径，刚性基体</text>
 <line x1="72" y1="404.00" x2="736" y2="404.00" stroke="#e5e7eb" stroke-width="1"/>
-<text x="64" y="408.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">-1</text>
+<text x="64" y="408.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0</text>
 <line x1="72" y1="315.00" x2="736" y2="315.00" stroke="#e5e7eb" stroke-width="1"/>
-<text x="64" y="319.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">130</text>
+<text x="64" y="319.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">131</text>
 <line x1="72" y1="226.00" x2="736" y2="226.00" stroke="#e5e7eb" stroke-width="1"/>
 <text x="64" y="230.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">262</text>
 <line x1="72" y1="137.00" x2="736" y2="137.00" stroke="#e5e7eb" stroke-width="1"/>
 <text x="64" y="141.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">393</text>
 <line x1="72" y1="48.00" x2="736" y2="48.00" stroke="#e5e7eb" stroke-width="1"/>
 <text x="64" y="52.00" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">524</text>
-<line x1="72" y1="403.32" x2="736" y2="403.32" stroke="#9ca3af" stroke-width="1"/>
-<text x="64" y="407.32" text-anchor="end" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0</text>
 <line x1="72.00" y1="48" x2="72.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
 <text x="72.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0.00</text>
 <line x1="404.00" y1="48" x2="404.00" y2="404" stroke="#e5e7eb" stroke-width="1"/>
@@ -21,10 +19,10 @@
 <text x="736.00" y="424" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="12" fill="#4b5563">0.52</text>
 <text x="404.00" y="452" text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出端位移 (mm)</text>
 <text x="18" y="226.00" text-anchor="middle" transform="rotate(-90 18 226.00)" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#111827">抽出力 (N)</text>
-<polyline fill="none" stroke="#c2410c" stroke-width="2" points="72.00,403.32 150.35,190.41 199.66,182.16 239.33,182.14 274.11,182.16 305.79,182.13 335.24,182.13 362.95,182.16 389.33,182.15 414.57,182.14 438.86,182.13 462.30,182.13 485.01,182.15 507.11,182.13 528.60,182.14 549.58,182.15 570.09,182.15 590.04,182.26 599.33,182.78 601.65,183.29 602.11,183.63 601.57,184.30 600.39,184.90 598.98,185.63 597.29,186.51 595.26,187.56 592.83,188.83 589.90,190.34 586.40,192.16 582.19,194.34 577.14,196.96 571.08,200.10 563.80,203.87 555.08,208.40 544.60,213.83 532.03,220.34 516.95,228.16 498.85,237.54 477.14,248.80 451.08,262.31 419.80,278.52 383.55,297.31 347.29,316.11 311.04,334.90 274.78,353.69 238.53,372.49 202.27,391.28 184.15,400.68 181.43,402.09 179.80,402.93 179.31,403.19 179.16,403.26 179.07,403.31 179.04,403.32 179.04,403.32 179.04,403.32 179.04,403.32"/>
+<polyline fill="none" stroke="#c2410c" stroke-width="2" points="72.00,404.00 150.35,190.68 199.66,182.41 239.33,182.40 274.11,182.42 305.79,182.39 335.24,182.38 362.95,182.42 389.33,182.41 414.57,182.40 438.86,182.39 462.30,182.39 485.01,182.41 507.11,182.38 528.60,182.40 549.58,182.41 570.09,182.41 590.04,182.52 599.33,183.03 601.65,183.55 602.11,183.89 601.57,184.56 600.39,185.17 598.98,185.90 597.29,186.78 595.26,187.83 592.83,189.10 589.90,190.61 586.40,192.43 582.19,194.62 577.14,197.24 571.08,200.39 563.80,204.17 555.08,208.70 544.60,214.14 532.03,220.67 516.95,228.50 498.85,237.90 477.14,249.18 451.08,262.72 419.80,278.96 383.55,297.79 347.29,316.62 311.04,335.45 274.78,354.28 238.53,373.11 202.27,391.94 184.15,401.35 181.43,402.76 179.80,403.61 179.31,403.86 179.16,403.94 179.07,403.99 179.04,404.00 179.04,404.00 179.04,404.00 179.04,404.00"/>
 <line x1="580" y1="56" x2="604" y2="56" stroke="#c2410c" stroke-width="2"/>
 <text x="610" y="60" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">无压力</text>
-<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="72.00,403.32 166.65,166.30 225.61,153.84 274.51,145.04 318.39,137.39 359.07,130.49 397.47,124.13 434.11,118.19 469.37,112.60 503.46,107.29 536.59,102.22 568.88,97.36 600.43,92.68 631.34,88.16 661.67,83.80 691.46,79.57 720.61,75.63 734.33,74.32 735.94,74.50 736.00,74.65"/>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="72.00,404.00 166.65,166.53 225.61,154.05 274.51,145.22 318.39,137.56 359.07,130.64 397.47,124.27 434.11,118.33 469.37,112.72 503.46,107.40 536.59,102.32 568.88,97.45 600.43,92.76 631.34,88.24 661.67,83.86 691.46,79.63 720.61,75.68 734.33,74.37 735.94,74.55 736.00,74.71 733.85,93.68 731.85,101.65 729.74,108.07 727.42,113.95 724.81,119.62 724.63,120.01"/>
 <line x1="580" y1="74" x2="604" y2="74" stroke="#1d4ed8" stroke-width="2"/>
 <text x="610" y="78" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#111827">4 MPa</text>
 </svg>
